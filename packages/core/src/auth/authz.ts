@@ -67,7 +67,7 @@ export type CallerType =
  * fail / healthz — nothing else, in any phase (ingest + notify are P3
  * handler-gated additions, not present here yet).
  */
-const AUTHZ_RULES: {
+interface AuthzRule {
   prefix: string;
   suffix?: string;
   /** When set, the rule claims only this HTTP method (suffix rules are
@@ -84,7 +84,10 @@ const AUTHZ_RULES: {
   /** Require exactly one non-empty path segment after `prefix`. */
   singleSegmentTail?: boolean;
   allowed: Set<CallerType>;
-}[] = [
+}
+
+// The rule table is checked by Dafny: see authz.dfy and docs/VERIFICATION.md.
+const AUTHZ_RULES: AuthzRule[] = [
   // OPENAI_DOTS_INTEGRATION §6.4 — the agent's tender-draft lane: draft a
   // tender and read its own draft's progress. Nothing else under
   // /v1/commerce admits an agent; the handlers check the session and scope.
@@ -108,7 +111,7 @@ const AUTHZ_RULES: {
     ['/v1/commerce/agent/tender-drafts/award', 'POST'],
     ['/v1/commerce/agent/suppliers/search', 'GET'],
     ['/v1/commerce/agent/suppliers/review', 'POST'],
-  ].map(([prefix, method]) => ({
+  ].map(([prefix, method]): AuthzRule => ({
     prefix: prefix as string,
     method: method as string,
     exact: true,
@@ -681,6 +684,10 @@ const AUTHZ_RULES: {
  * Source: Go core/internal/middleware/auth.go hasPathPrefix()
  */
 function hasPathPrefix(path: string, prefix: string): boolean {
+  //@ verify
+  //@ ensures \result ==> path.startsWith(prefix)
+  //@ ensures \result && path.length > prefix.length && !prefix.endsWith('/') ==> path[prefix.length] === '/'
+  //@ ensures path === prefix ==> \result
   if (!path.startsWith(prefix)) return false;
   // Exact match
   if (path.length === prefix.length) return true;
@@ -703,7 +710,27 @@ function hasPathPrefix(path: string, prefix: string): boolean {
  * @returns true if authorized
  */
 export function isAuthorized(callerType: CallerType, method: string, path: string): boolean {
-  for (const rule of AUTHZ_RULES) {
+  //@ verify
+  // Proved for every caller, method and path (docs/VERIFICATION.md):
+  // the owner's browser devices act only through the owner entry point.
+  //@ ensures callerType === 'owner_device' ==> !\result
+  // Staff reach the commerce surface and nothing else.
+  //@ ensures callerType === 'staff' && \result ==> path.startsWith('/v1/commerce/')
+  // The A2A/UCP gateway reaches only its ingress doors and the public card.
+  //@ ensures callerType === 'gateway' && \result ==> (method === 'POST' && (path.startsWith('/v1/a2a/ingress/') || path.startsWith('/v1/ucp/ingress/'))) || (method === 'GET' && path === '/v1/a2a/card')
+  // A connector only ingests.
+  //@ ensures callerType === 'connector' && \result ==> hasPathPrefix(path, '/v1/staging/ingest') || hasPathPrefix(path, '/healthz')
+  // A plugin only revokes itself, works its tasks and checks health.
+  //@ ensures callerType === 'plugin' && \result ==> (method === 'DELETE' && path === '/v1/devices/self') || (method === 'POST' && path.startsWith('/v1/workflow/tasks/')) || hasPathPrefix(path, '/healthz')
+  // Only admin unlocks or locks a persona, exports, imports or starts pairing.
+  //@ ensures \result && (hasPathPrefix(path, '/v1/persona/unlock') || hasPathPrefix(path, '/v1/persona/lock') || hasPathPrefix(path, '/v1/export') || hasPathPrefix(path, '/v1/import') || hasPathPrefix(path, '/v1/pair/initiate')) ==> callerType === 'admin'
+  // Rule order matters for these two: a narrower rule must win over a wider one.
+  //@ ensures callerType === 'brain' && hasPathPrefix(path, '/v1/contacts/service-decisions') ==> !\result
+  //@ ensures callerType === 'agent' && path === '/v1/agent/persona-access' ==> !\result
+  // Indexed, not for…of: LemmaScript loses the element type in a for…of.
+  // eslint-disable-next-line @typescript-eslint/prefer-for-of
+  for (let i = 0; i < AUTHZ_RULES.length; i++) {
+    const rule: AuthzRule = AUTHZ_RULES[i];
     if (!hasPathPrefix(path, rule.prefix)) continue;
     // An `exact` rule claims ONLY its literal path — a longer path
     // sharing the prefix falls through to later rules.

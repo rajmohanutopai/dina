@@ -1,0 +1,42 @@
+diff --git a/tools/src/resolve.ts b/tools/src/resolve.ts
+index ac91064..4243ca1 100644
+--- a/tools/src/resolve.ts
++++ b/tools/src/resolve.ts
+@@ -235,6 +235,21 @@ function coerceStr(expr: TExpr, targetTy: Ty, typeDecls: TypeDeclInfo[]): TExpr
+     const else_ = coerceStr(expr.else, payloadTy, typeDecls);
+     return { ...expr, then: then_, else: else_, ty: conditionalResultTy(then_.ty, else_.ty) };
+   }
++  // Carry a union element type into collection literals, so `['a']` typed as
++  // `C[]` and `new Set(['a'])` typed as `Set<C>` hold `C.a`, not the string.
++  const coll = expandAlias(payloadTy, typeDecls);
++  // A set built from literals (`new Set(['a'])`) resolves to an arrayLiteral
++  // carrying the set type, so a set target retypes it the same way.
++  if (expr.kind === "arrayLiteral" && (coll.kind === "array" || coll.kind === "set")
++      && expr.ty.kind === coll.kind) {
++    const elems = expr.elems.map(el => coerceStr(el, coll.elem, typeDecls));
++    return { ...expr, elems, ty: { ...expr.ty, elem: coll.elem } as Ty };
++  }
++  if (expr.kind === "call" && expr.fn.kind === "var" && expr.fn.name === "SetFromSeq"
++      && coll.kind === "set" && expr.args.length === 1) {
++    const arg = coerceStr(expr.args[0], { kind: "array", elem: coll.elem } as Ty, typeDecls);
++    return { ...expr, args: [arg], ty: { kind: "set", elem: coll.elem } as Ty };
++  }
+   return expr;
+ }
+ 
+@@ -2405,7 +2420,14 @@ function resolveExprInner(e: RawExpr, ctx: Ctx): TExpr {
+ 
+     case "emptyCollection": {
+       const ty = e.type ?? parseSpecType(e.tsType);
+-      const elems = e.initElems ? e.initElems.map(el => resolveExpr(el, ctx)) : [];
++      const collTy = expandAlias(ty, ctx.typeDecls);
++      const elemTy = collTy.kind === "set" || collTy.kind === "array" ? collTy.elem : undefined;
++      const elems = e.initElems
++        ? e.initElems.map(el => {
++            const r = resolveExpr(el, ctx);
++            return elemTy ? coerceStr(r, elemTy, ctx.typeDecls) : r;
++          })
++        : [];
+       return { kind: "arrayLiteral", elems, ty };
+     }
+ 

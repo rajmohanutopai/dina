@@ -1,0 +1,1 @@
+packages/core/src/auth/authz.ts 300 --boogie -proverOpt:O:smt.qi.eager_threshold=1000
