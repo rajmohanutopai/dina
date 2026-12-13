@@ -19,11 +19,7 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 
-import {
-  MLDSA65_SIGNATURE_BYTES,
-  PQC_BACKUP_SIG_CONTEXT,
-  canonicalJson,
-} from '@dina/protocol';
+import { MLDSA65_SIGNATURE_BYTES, PQC_BACKUP_SIG_CONTEXT, canonicalJson } from '@dina/protocol';
 
 import { DINA_FILE_MAGIC } from '../constants';
 import { aeadDecrypt, aeadEncrypt } from '../crypto/aead';
@@ -128,7 +124,9 @@ export function sealBackup(
       ? signMlDsa65(metaBytes, pqSigningKey.secretKey, PQC_BACKUP_SIG_CONTEXT)
       : new Uint8Array(0);
 
-  const inner = new Uint8Array(4 + metaBytes.length + SIG_BYTES + pqSig.length + payloadBytes.length);
+  const inner = new Uint8Array(
+    4 + metaBytes.length + SIG_BYTES + pqSig.length + payloadBytes.length,
+  );
   new DataView(inner.buffer).setUint32(0, metaBytes.length, true);
   inner.set(metaBytes, 4);
   inner.set(sig, 4 + metaBytes.length);

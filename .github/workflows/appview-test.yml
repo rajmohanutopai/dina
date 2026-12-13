@@ -51,6 +51,12 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # onnxruntime-node (pulled in by AppView's embedder) otherwise downloads its
+  # CUDA build from GitHub releases on every Linux install; CI uses the CPU
+  # build, and that download has failed `npm ci` with 504s.
+  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+
 jobs:
   appview:
     name: AppView (unit + integration)
@@ -59,7 +65,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:17
+        image: pgvector/pgvector:0.8.0-pg17
         env:
           POSTGRES_DB: dina_trust
           POSTGRES_USER: dina
@@ -143,6 +149,11 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      # Vitest resolves the workspace packages through their `compiled`
+      # export, so their dist/ must exist before the docker suite loads.
+      - name: Build the workspace packages AppView imports
+        run: npm run build:protocol --workspace @dina/appview
 
       - name: Bring up the full stack
         working-directory: appview

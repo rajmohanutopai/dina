@@ -34,8 +34,8 @@ import { COUNTRY_PACK_IDS, isCountryPack } from '../../commerce/country_packs';
 import { ownerPresenceRefusal } from '../../commerce/owner_presence';
 import { beginFirstPartyInstall } from '../../commerce/reference_install';
 import { getCommerceRuntime } from '../../commerce/runtime';
-import { revokePluginDeviceForTeardown } from '../../devices/registry';
 import { getActiveNodeXWingPubHashHex } from '../../crypto/pqc_store';
+import { revokePluginDeviceForTeardown } from '../../devices/registry';
 import { getNodeDID } from '../../pairing/ceremony';
 import { buildAgentSetupCode } from '../../pairing/setup_code';
 import {

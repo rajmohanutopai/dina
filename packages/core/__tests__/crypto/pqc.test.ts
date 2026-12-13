@@ -282,7 +282,11 @@ describe('@dina/core crypto/pqc_store — keyring rotation and pin persistence',
       keyId: 0,
       publicKeyB64: peerSigKp.publicKeyB64,
     });
-    await registerDevicePqSigningKey('did:key:z6MkTestDevice000000000001', devSigKp.publicKeyB64, 0);
+    await registerDevicePqSigningKey(
+      'did:key:z6MkTestDevice000000000001',
+      devSigKp.publicKeyB64,
+      0,
+    );
     expect(isPeerPqSigningPinned('did:plc:peer00000000000000000001')).toBe(true);
     expect(isDevicePqSigningPinned('did:key:z6MkTestDevice000000000001')).toBe(true);
 
@@ -325,7 +329,10 @@ describe('@dina/core crypto/pqc Phase 2 — ML-DSA-65 hybrid signatures & .dina 
       }[];
     };
 
-    const derivedSeed = deriveMlDsa65Seed(hexToBytes(vec.signer.master_seed_hex), vec.signer.key_id);
+    const derivedSeed = deriveMlDsa65Seed(
+      hexToBytes(vec.signer.master_seed_hex),
+      vec.signer.key_id,
+    );
     expect(Buffer.from(derivedSeed).toString('hex')).toBe(vec.signer.mldsa65_seed_hex);
     const kp = mldsa65KeypairFromSeed(derivedSeed, vec.signer.key_id);
     expect(Buffer.from(kp.publicKey).toString('hex')).toBe(vec.signer.public_key_hex);
@@ -357,7 +364,14 @@ describe('@dina/core crypto/pqc Phase 2 — ML-DSA-65 hybrid signatures & .dina 
     expect(verifyPqcSigningKeyRecord('did:plc:other00000000000000002', rec, edPub, verify)).toBe(
       false,
     );
-    expect(verifyMlDsa65(signMlDsa65(encUtf8('hi'), mldsaKp.secretKey, PQC_D2D_SIG_CONTEXT), encUtf8('hi'), mldsaKp.publicKey, PQC_D2D_SIG_CONTEXT)).toBe(true);
+    expect(
+      verifyMlDsa65(
+        signMlDsa65(encUtf8('hi'), mldsaKp.secretKey, PQC_D2D_SIG_CONTEXT),
+        encUtf8('hi'),
+        mldsaKp.publicKey,
+        PQC_D2D_SIG_CONTEXT,
+      ),
+    ).toBe(true);
   });
 
   it('seals .dina backups as v3 with dual Ed25519 + ML-DSA-65 signatures and keeps v2 readable', () => {

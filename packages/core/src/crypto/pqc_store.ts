@@ -129,10 +129,7 @@ const nodeSigKeyring = new Map<number, MlDsa65Keypair>();
 let activeNodeSigKeyId: number | null = null;
 
 /** Install ML-DSA-65 signing keypairs into RAM (typically active `gen` + `gen - 1`). */
-export function setNodeMlDsa65Keyring(
-  keys: readonly MlDsa65Keypair[],
-  activeKeyId?: number,
-): void {
+export function setNodeMlDsa65Keyring(keys: readonly MlDsa65Keypair[], activeKeyId?: number): void {
   clearNodeMlDsa65Keyring();
   for (const kp of keys) {
     nodeSigKeyring.set(kp.keyId, kp);

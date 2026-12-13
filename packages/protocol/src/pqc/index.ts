@@ -55,8 +55,7 @@ export const DPQ2_OKM_BYTES = DPQ2_AEAD_KEY_BYTES + DPQ2_AEAD_NONCE_BYTES; // 44
 export const DPQ2_TAG_BYTES = 16;
 
 /** Total DPQ2 wire overhead: header(8) + X-Wing enc(1120) + GCM tag(16). */
-export const DPQ2_OVERHEAD_BYTES =
-  DPQ2_HEADER_BYTES + XWING_CIPHERTEXT_BYTES + DPQ2_TAG_BYTES; // 1144
+export const DPQ2_OVERHEAD_BYTES = DPQ2_HEADER_BYTES + XWING_CIPHERTEXT_BYTES + DPQ2_TAG_BYTES; // 1144
 
 /** HKDF info string for DPQ2 suite 0x01 key + nonce derivation. */
 export const DPQ2_KDF_INFO = 'dina:seal:v2:xwing-aes256gcm' as const;
@@ -114,10 +113,7 @@ export interface ParsedDpq2Envelope {
 }
 
 /** Build the 8-byte DPQ2 header: `DPQ2 || suite || 0x00 || uint16be(keyId)`. */
-export function buildDpq2Header(
-  keyId = 0,
-  suite: number = DPQ2_SUITE_XWING_AES256GCM,
-): Uint8Array {
+export function buildDpq2Header(keyId = 0, suite: number = DPQ2_SUITE_XWING_AES256GCM): Uint8Array {
   assertKeyGen(keyId);
   if (suite !== DPQ2_SUITE_XWING_AES256GCM) {
     throw new Error(`pqc: unsupported DPQ2 suite 0x${suite.toString(16)}`);

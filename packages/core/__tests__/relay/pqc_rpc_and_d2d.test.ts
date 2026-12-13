@@ -67,15 +67,21 @@ describe('PQC Phase 1 — D2D, pairing, /v1/devices/self/pq-key, and MsgBox RPC'
     resetDeviceRegistry();
     const memDevices = new Map<string, PairedDevice>();
     setDeviceRepository({
-      async register(d) { memDevices.set(d.deviceId, { ...d }); },
-      async get(id) { return memDevices.get(id) ?? null; },
+      async register(d) {
+        memDevices.set(d.deviceId, { ...d });
+      },
+      async get(id) {
+        return memDevices.get(id) ?? null;
+      },
       async getByPublicKey(pk) {
         return [...memDevices.values()].find((d) => d.publicKeyMultibase === pk) ?? null;
       },
       async getByDID(did) {
         return [...memDevices.values()].find((d) => d.did === did) ?? null;
       },
-      async list() { return [...memDevices.values()]; },
+      async list() {
+        return [...memDevices.values()];
+      },
       async revoke(id) {
         const d = memDevices.get(id);
         if (!d) return false;
@@ -476,7 +482,14 @@ describe('PQC Phase 1 — D2D, pairing, /v1/devices/self/pq-key, and MsgBox RPC'
       return true;
     });
 
-    const rpcCanon = buildCanonicalPayload('GET', '/healthz', '', ts, 'rpc-pq-nonce-1', encUtf8(''));
+    const rpcCanon = buildCanonicalPayload(
+      'GET',
+      '/healthz',
+      '',
+      ts,
+      'rpc-pq-nonce-1',
+      encUtf8(''),
+    );
     const rpcEdSig = bytesToHex(sign(cliEdPriv, encUtf8(rpcCanon)));
     const rpcPqSig = base64urlnopad.encode(
       signMlDsa65(encUtf8(rpcCanon), cliMlDsa.secretKey, PQC_HTTP_AUTH_CONTEXT),

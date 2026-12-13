@@ -79,7 +79,9 @@ export function buildAgentSetupCode(payload: AgentSetupPayload): string {
     device_name: deviceName,
     code,
     ...(payload.nodeSigningPubHex === undefined ? {} : { node_pub: payload.nodeSigningPubHex }),
-    ...(payload.nodeXWingPubHashHex === undefined ? {} : { node_pq_hash: payload.nodeXWingPubHashHex }),
+    ...(payload.nodeXWingPubHashHex === undefined
+      ? {}
+      : { node_pq_hash: payload.nodeXWingPubHashHex }),
   });
   return SETUP_CODE_PREFIX + b64urlEncode(new TextEncoder().encode(json));
 }

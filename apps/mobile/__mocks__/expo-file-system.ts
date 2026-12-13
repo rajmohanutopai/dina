@@ -23,7 +23,7 @@ interface MockEntry {
 
 let entries: MockEntry[] = [];
 let deleted: string[] = [];
-let renamed: Array<{ from: string; to: string }> = [];
+let renamed: { from: string; to: string }[] = [];
 let exists = true;
 let throwOnList = false;
 let throwOnDelete = new Set<string>();
@@ -52,10 +52,18 @@ function makeEntry(name: string): MockEntry {
   };
 }
 
+/**
+ * The mocked document directory, one per Jest worker. Suites that open real
+ * SQLite files here also delete the directory between tests; a shared path
+ * let one worker wipe another's databases mid-test when suites ran in
+ * parallel (CI), so each worker gets its own.
+ */
+export const MOCK_DOCUMENT_DIR = `/tmp/dina-test-${process.env.JEST_WORKER_ID ?? '0'}/`;
+
 export const Paths = {
   document: {
     get uri(): string {
-      return 'file:///tmp/dina-test/';
+      return `file://${MOCK_DOCUMENT_DIR}`;
     },
     get exists(): boolean {
       return exists;
@@ -94,7 +102,10 @@ export class File {
     return fileContents.get(this.name) ?? '';
   }
 }
-export const Directory = class {};
+// Stand-in class: the marker field keeps it a real (non-empty) class.
+export const Directory = class {
+  readonly mockName = 'Directory';
+};
 
 // ── Test helpers (prefixed `__` so production code can't reach them) ──
 
@@ -110,7 +121,7 @@ export function __getDeletedEntries(): string[] {
   return [...deleted];
 }
 
-export function __getRenamedEntries(): Array<{ from: string; to: string }> {
+export function __getRenamedEntries(): { from: string; to: string }[] {
   return [...renamed];
 }
 

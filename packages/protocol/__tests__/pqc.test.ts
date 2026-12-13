@@ -125,9 +125,7 @@ describe('@dina/protocol pqc — DPQ2 wire codecs', () => {
 
 describe('@dina/protocol pqc — com.dinakernel.crypto.encryptionKey record', () => {
   const { publicKey, privateKey } = generateKeyPairSync('ed25519');
-  const rawPub = new Uint8Array(
-    publicKey.export({ format: 'der', type: 'spki' }).subarray(-32),
-  );
+  const rawPub = new Uint8Array(publicKey.export({ format: 'der', type: 'spki' }).subarray(-32));
   const did = 'did:plc:pqtestnode00000000000001';
 
   function makeSignedRecord(): PqcEncryptionKeyRecord {
@@ -150,7 +148,12 @@ describe('@dina/protocol pqc — com.dinakernel.crypto.encryptionKey record', ()
   const nodeVerify = (pub: Uint8Array, msg: Uint8Array, sig: Uint8Array): boolean => {
     const spkiPrefix = Buffer.from('302a300506032b6570032100', 'hex');
     const der = Buffer.concat([spkiPrefix, Buffer.from(pub)]);
-    return cryptoVerify(null, Buffer.from(msg), { key: der, format: 'der', type: 'spki' }, Buffer.from(sig));
+    return cryptoVerify(
+      null,
+      Buffer.from(msg),
+      { key: der, format: 'der', type: 'spki' },
+      Buffer.from(sig),
+    );
   };
 
   it('validates and verifies a properly signed encryptionKey record', () => {
@@ -161,7 +164,9 @@ describe('@dina/protocol pqc — com.dinakernel.crypto.encryptionKey record', ()
 
   it('rejects DID substitution and active key tampering', () => {
     const rec = makeSignedRecord();
-    expect(verifyPqcEncryptionKeyRecord('did:plc:otherdid00000000000000', rec, rawPub, nodeVerify)).toBe(false);
+    expect(
+      verifyPqcEncryptionKeyRecord('did:plc:otherdid00000000000000', rec, rawPub, nodeVerify),
+    ).toBe(false);
 
     const tampered: PqcEncryptionKeyRecord = {
       ...rec,
@@ -206,11 +211,11 @@ describe('@dina/protocol pqc — com.dinakernel.crypto.encryptionKey record', ()
 
     expect(validatePqcSigningKeyRecord(rec)).toBeNull();
     expect(verifyPqcSigningKeyRecord(did, rec, rawPub, nodeVerify)).toBe(true);
-    expect(verifyPqcSigningKeyRecord('did:plc:wrong00000000000000000', rec, rawPub, nodeVerify)).toBe(
-      false,
-    );
-    expect(buildD2dPqSigningInput(new Uint8Array(32).fill(1), new Uint8Array(32).fill(2)).length).toBe(
-      64,
-    );
+    expect(
+      verifyPqcSigningKeyRecord('did:plc:wrong00000000000000000', rec, rawPub, nodeVerify),
+    ).toBe(false);
+    expect(
+      buildD2dPqSigningInput(new Uint8Array(32).fill(1), new Uint8Array(32).fill(2)).length,
+    ).toBe(64);
   });
 });

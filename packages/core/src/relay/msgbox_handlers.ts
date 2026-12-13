@@ -219,7 +219,12 @@ export async function handleInboundD2D(
     // Fail closed: nothing is accepted unverified, and nothing valid is lost
     // because the directory is down. The relay keeps it for a later try.
     if (sender.unresolved === true) {
-      return { success: false, retryLater: true, senderDID: env.from_did, error: 'sender unresolved' };
+      return {
+        success: false,
+        retryLater: true,
+        senderDID: env.from_did,
+        error: 'sender unresolved',
+      };
     }
     const myPub = getPublicKey(privateKey);
 
@@ -255,7 +260,12 @@ export async function handleInboundD2D(
     ) {
       const fresh = await sender.refresh();
       if (fresh.unresolved === true) {
-        return { success: false, retryLater: true, senderDID: env.from_did, error: 'sender unresolved' };
+        return {
+          success: false,
+          retryLater: true,
+          senderDID: env.from_did,
+          error: 'sender unresolved',
+        };
       }
       result = receiveD2D(d2dPayload, myPub, privateKey, fresh.keys, fresh.trust, pipelineOptions);
     }
@@ -382,7 +392,12 @@ export async function handleInboundRPC(env: MsgBoxEnvelope): Promise<void> {
       replyScheme = decoded.scheme;
     } catch (decErr) {
       if (decErr instanceof PqcDowngradeError) {
-        appendAudit(env.from_did, 'pq_downgrade_rejected', myDID, `id=${env.id} direction=inbound_rpc`);
+        appendAudit(
+          env.from_did,
+          'pq_downgrade_rejected',
+          myDID,
+          `id=${env.id} direction=inbound_rpc`,
+        );
         await sendRPCError(
           env,
           myDID,
@@ -531,11 +546,17 @@ export async function handleInboundRPC(env: MsgBoxEnvelope): Promise<void> {
       // (fail-closed anti-downgrade).
       const pinnedPqSig = getDevicePqSigningKey(env.from_did);
       if (pinnedPqSig !== null) {
-        const pqSigB64 =
-          inner.headers?.['X-Signature-PQ'] ?? inner.headers?.['x-signature-pq'];
+        const pqSigB64 = inner.headers?.['X-Signature-PQ'] ?? inner.headers?.['x-signature-pq'];
         if (typeof pqSigB64 !== 'string' || pqSigB64 === '') {
           appendAudit(env.from_did, 'rpc_pq_sig_missing', myDID, `id=${env.id}`);
-          await sendRPCError(env, myDID, privateKey, 401, 'Missing required PQ signature', replyScheme);
+          await sendRPCError(
+            env,
+            myDID,
+            privateKey,
+            401,
+            'Missing required PQ signature',
+            replyScheme,
+          );
           return;
         }
         const pqSigBytes = decodeMlDsa65SignatureB64(pqSigB64);

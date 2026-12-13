@@ -9,6 +9,7 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { generateMnemonic, openBackup, kvBackupStore } from '@dina/core';
 import { listByPersona, resetReminderState } from '@dina/core/reminders';
 
+import { MOCK_DOCUMENT_DIR } from '../../__mocks__/expo-file-system';
 import { resetKeychainMock } from '../../__mocks__/react-native-keychain';
 import { isUnlocked, resetUnlockState } from '../../src/hooks/useUnlock';
 import { recoverIdentity } from '../../src/onboarding/provision';
@@ -23,10 +24,14 @@ import {
   setBackupEnabled,
 } from '../../src/services/cloud_backup';
 import { signOutLocal } from '../../src/services/local_data_wipe';
-import { getRuntimeWarnings, resetRuntimeWarningsForTest } from '../../src/services/runtime_warnings';
+import {
+  getRuntimeWarnings,
+  resetRuntimeWarningsForTest,
+} from '../../src/services/runtime_warnings';
 import { getIdentityAdapter, shutdownAllPersistence } from '../../src/storage/init';
 
-const DIR = '/tmp/dina-test/';
+// The mocked document directory, unique to this Jest worker.
+const DIR = MOCK_DOCUMENT_DIR;
 const realFetch = globalThis.fetch;
 
 let store: Map<number, Uint8Array>;

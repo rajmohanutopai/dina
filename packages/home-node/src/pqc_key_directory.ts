@@ -242,9 +242,7 @@ export async function resolvePeerEncryptionKey(
     // Network timeout/outage: reuse verified cached key if present.
     if (cached !== null) return cached;
     if (isPeerPqPinned(opts.did)) {
-      throw new PqcDowngradeError(
-        `pqc: peer ${opts.did} is PQ-pinned and PDS lookup failed`,
-      );
+      throw new PqcDowngradeError(`pqc: peer ${opts.did} is PQ-pinned and PDS lookup failed`);
     }
     return null;
   } finally {
@@ -277,12 +275,9 @@ export interface PublishNodeSigningKeyResult {
 export async function publishNodeSigningKeyToPds(
   opts: PublishNodeSigningKeyOptions,
 ): Promise<PublishNodeSigningKeyResult> {
-  const record = buildSignedPqcSigningKeyRecord(
-    opts.did,
-    opts.activeKey,
-    opts.ed25519PrivateKey,
-    { previous: opts.previous },
-  );
+  const record = buildSignedPqcSigningKeyRecord(opts.did, opts.activeKey, opts.ed25519PrivateKey, {
+    previous: opts.previous,
+  });
   const fetchFn = opts.fetch ?? defaultFetch();
   const baseUrl = opts.pdsUrl.replace(/\/$/, '');
   const resp = await fetchFn(`${baseUrl}/xrpc/com.atproto.repo.putRecord`, {
@@ -382,20 +377,13 @@ export async function resolvePeerSigningKey(
     const record = body?.value;
     if (validatePqcSigningKeyRecord(record) !== null) {
       if (isPeerPqSigningPinned(opts.did)) {
-        throw new PqcDowngradeError(
-          `pqc: peer ${opts.did} returned malformed signingKey record`,
-        );
+        throw new PqcDowngradeError(`pqc: peer ${opts.did} returned malformed signingKey record`);
       }
       return null;
     }
 
     const typedRecord = record as PqcSigningKeyRecord;
-    const sigOk = verifyPqcSigningKeyRecord(
-      opts.did,
-      typedRecord,
-      opts.signingPublicKey,
-      verify,
-    );
+    const sigOk = verifyPqcSigningKeyRecord(opts.did, typedRecord, opts.signingPublicKey, verify);
     if (!sigOk) {
       if (isPeerPqSigningPinned(opts.did)) {
         throw new PqcDowngradeError(

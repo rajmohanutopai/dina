@@ -10,23 +10,23 @@ Anonymous (no sender authentication by the cipher; sender authentication comes f
 
 ## 1. Constants (on-the-wire)
 
-| Constant | Value | Notes |
-|---|---|---|
-| `DPQ2_MAGIC` | `0x44 0x50 0x51 0x32` (`"DPQ2"`) | 4-byte ASCII prefix |
-| `DPQ2_SUITE_XWING_AES256GCM` | `0x01` | X-Wing + HKDF-SHA256 + AES-256-GCM |
-| `DPQ2_FLAGS_NONE` | `0x00` | Reserved; receivers MUST reject non-zero flags |
-| `DPQ2_HEADER_BYTES` | `8` | `magic(4) \|\| suite(1) \|\| flags(1) \|\| key_id(2)` |
-| `XWING_PUBLIC_KEY_BYTES` | `1216` | `ek_MLKEM768(1184) \|\| pk_X25519(32)` |
-| `XWING_CIPHERTEXT_BYTES` | `1120` | `ct_MLKEM768(1088) \|\| ct_X25519(32)` |
-| `XWING_SHARED_SECRET_BYTES` | `32` | SHA3-256 combined output |
-| `XWING_LABEL` | `0x5c 0x2e 0x2f 0x2f 0x5e 0x5c` (`"\.//^\"`) | 6-byte CFRG X-Wing combiner label |
-| `DPQ2_TAG_BYTES` | `16` | AES-256-GCM authentication tag |
-| `DPQ2_OVERHEAD_BYTES` | `1144` | `8 + 1120 + 16` |
-| `DPQ2_KDF_INFO` | `"dina:seal:v2:xwing-aes256gcm"` | UTF-8 bytes |
-| `PQC_SALT_DOMAIN` | `"dina:pq:salt:v1"` | `PQ_SALT = SHA-256(UTF8(PQC_SALT_DOMAIN))` |
-| `PQC_XWING_SEED_PREFIX` | `"dina:pq:xwing:v1:"` | Appended with decimal `gen` (`"0"`, `"1"`, …) |
-| `PQC_ENCRYPTION_KEY_COLLECTION` | `"com.dinakernel.crypto.encryptionKey"` | ATProto singleton record (`rkey = "self"`) |
-| `PQC_ENCRYPTION_KEY_SIG_DOMAIN` | `"dina:crypto:encryptionKey:v1\n"` | Prefix for `#dina_signing` Ed25519 signature |
+| Constant                        | Value                                        | Notes                                                 |
+| ------------------------------- | -------------------------------------------- | ----------------------------------------------------- |
+| `DPQ2_MAGIC`                    | `0x44 0x50 0x51 0x32` (`"DPQ2"`)             | 4-byte ASCII prefix                                   |
+| `DPQ2_SUITE_XWING_AES256GCM`    | `0x01`                                       | X-Wing + HKDF-SHA256 + AES-256-GCM                    |
+| `DPQ2_FLAGS_NONE`               | `0x00`                                       | Reserved; receivers MUST reject non-zero flags        |
+| `DPQ2_HEADER_BYTES`             | `8`                                          | `magic(4) \|\| suite(1) \|\| flags(1) \|\| key_id(2)` |
+| `XWING_PUBLIC_KEY_BYTES`        | `1216`                                       | `ek_MLKEM768(1184) \|\| pk_X25519(32)`                |
+| `XWING_CIPHERTEXT_BYTES`        | `1120`                                       | `ct_MLKEM768(1088) \|\| ct_X25519(32)`                |
+| `XWING_SHARED_SECRET_BYTES`     | `32`                                         | SHA3-256 combined output                              |
+| `XWING_LABEL`                   | `0x5c 0x2e 0x2f 0x2f 0x5e 0x5c` (`"\.//^\"`) | 6-byte CFRG X-Wing combiner label                     |
+| `DPQ2_TAG_BYTES`                | `16`                                         | AES-256-GCM authentication tag                        |
+| `DPQ2_OVERHEAD_BYTES`           | `1144`                                       | `8 + 1120 + 16`                                       |
+| `DPQ2_KDF_INFO`                 | `"dina:seal:v2:xwing-aes256gcm"`             | UTF-8 bytes                                           |
+| `PQC_SALT_DOMAIN`               | `"dina:pq:salt:v1"`                          | `PQ_SALT = SHA-256(UTF8(PQC_SALT_DOMAIN))`            |
+| `PQC_XWING_SEED_PREFIX`         | `"dina:pq:xwing:v1:"`                        | Appended with decimal `gen` (`"0"`, `"1"`, …)         |
+| `PQC_ENCRYPTION_KEY_COLLECTION` | `"com.dinakernel.crypto.encryptionKey"`      | ATProto singleton record (`rkey = "self"`)            |
+| `PQC_ENCRYPTION_KEY_SIG_DOMAIN` | `"dina:crypto:encryptionKey:v1\n"`           | Prefix for `#dina_signing` Ed25519 signature          |
 
 ---
 
@@ -45,6 +45,7 @@ xwing_seed = HKDF-SHA256(
 ```
 
 From `xwing_seed`, X-Wing `KeyGen_internal` expands `SHAKE256(xwing_seed, 96)` into:
+
 - `d = expanded[0..32]`, `z = expanded[32..64]` → `ML-KEM-768.KeyGen_internal(d, z)` → `(ek_M[1184], dk_M[2400])`
 - `sk_X = expanded[64..96]` → `pk_X = X25519(sk_X, basepoint)` (`32 B`)
 - `recipient_pk = ek_M || pk_X` (`1216 B`)
@@ -138,10 +139,10 @@ Published as a singleton ATProto record at `at://<did>/com.dinakernel.crypto.enc
 
 ## 7. Conformance Vectors
 
-| Vector | File | Level | Status |
-|---|---|---|---|
-| Seed derivation + X-Wing combiner + `DPQ2` KDF/AAD/AES-256-GCM | [`pqc_sealed_box_v2_kdf_aad.json`](../../conformance/vectors/pqc_sealed_box_v2_kdf_aad.json) | L2 | Frozen (`PQC-1`, cross-verified in Node + Python) |
-| Full X-Wing (`X25519 + ML-KEM-768`) `DPQ2` decrypt round-trip | [`pqc_xwing_sealed_box.json`](../../conformance/vectors/pqc_xwing_sealed_box.json) | L3 | Frozen (`PQC-1`, `@noble/post-quantum` 0.8.0) |
+| Vector                                                         | File                                                                                         | Level | Status                                            |
+| -------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ----- | ------------------------------------------------- |
+| Seed derivation + X-Wing combiner + `DPQ2` KDF/AAD/AES-256-GCM | [`pqc_sealed_box_v2_kdf_aad.json`](../../conformance/vectors/pqc_sealed_box_v2_kdf_aad.json) | L2    | Frozen (`PQC-1`, cross-verified in Node + Python) |
+| Full X-Wing (`X25519 + ML-KEM-768`) `DPQ2` decrypt round-trip  | [`pqc_xwing_sealed_box.json`](../../conformance/vectors/pqc_xwing_sealed_box.json)           | L3    | Frozen (`PQC-1`, `@noble/post-quantum` 0.8.0)     |
 
 ---
 

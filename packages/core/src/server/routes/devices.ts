@@ -91,7 +91,9 @@ export function registerDevicesRoutes(router: CoreRouter): void {
     if (xwingPubB64 === '' && mldsa65PubB64 === '') {
       return {
         status: 400,
-        body: { error: 'at least one of xwing_public_key_b64 or mldsa65_public_key_b64 is required' },
+        body: {
+          error: 'at least one of xwing_public_key_b64 or mldsa65_public_key_b64 is required',
+        },
       };
     }
     if (xwingPubB64 !== '') {
@@ -100,7 +102,9 @@ export function registerDevicesRoutes(router: CoreRouter): void {
       } catch {
         return {
           status: 400,
-          body: { error: 'xwing_public_key_b64 must be valid base64 of a 1216-byte X-Wing public key' },
+          body: {
+            error: 'xwing_public_key_b64 must be valid base64 of a 1216-byte X-Wing public key',
+          },
         };
       }
     }
@@ -111,7 +115,8 @@ export function registerDevicesRoutes(router: CoreRouter): void {
         return {
           status: 400,
           body: {
-            error: 'mldsa65_public_key_b64 must be valid base64 of a 1952-byte ML-DSA-65 public key',
+            error:
+              'mldsa65_public_key_b64 must be valid base64 of a 1952-byte ML-DSA-65 public key',
           },
         };
       }

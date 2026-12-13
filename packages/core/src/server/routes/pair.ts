@@ -106,13 +106,23 @@ export function registerPairRoutes(router: CoreRouter): void {
     // agent; none by default. Each must exist and be standard.
     let standardPersonas: string[] | undefined;
     if (body.standard_personas !== undefined) {
-      if (!Array.isArray(body.standard_personas) || body.standard_personas.some((p) => typeof p !== 'string')) {
-        return { status: 400, body: { error: 'standard_personas must be an array of persona names' } };
+      if (
+        !Array.isArray(body.standard_personas) ||
+        body.standard_personas.some((p) => typeof p !== 'string')
+      ) {
+        return {
+          status: 400,
+          body: { error: 'standard_personas must be an array of persona names' },
+        };
       }
       if (role !== 'agent') {
         return { status: 400, body: { error: 'standard_personas applies to agent pairings only' } };
       }
-      standardPersonas = [...new Set((body.standard_personas as string[]).map((p) => p.trim()).filter((p) => p !== ''))];
+      standardPersonas = [
+        ...new Set(
+          (body.standard_personas as string[]).map((p) => p.trim()).filter((p) => p !== ''),
+        ),
+      ];
       const bad = standardPersonas.filter((p) => getPersona(p)?.tier !== 'standard');
       if (bad.length > 0) {
         return { status: 400, body: { error: `not a standard persona: ${bad.join(', ')}` } };
@@ -181,7 +191,9 @@ export function registerPairRoutes(router: CoreRouter): void {
         } catch {
           return {
             status: 400,
-            body: { error: 'xwing_public_key_b64 must be valid base64 of a 1216-byte X-Wing public key' },
+            body: {
+              error: 'xwing_public_key_b64 must be valid base64 of a 1216-byte X-Wing public key',
+            },
           };
         }
       }
@@ -203,7 +215,8 @@ export function registerPairRoutes(router: CoreRouter): void {
           return {
             status: 400,
             body: {
-              error: 'mldsa65_public_key_b64 must be valid base64 of a 1952-byte ML-DSA-65 public key',
+              error:
+                'mldsa65_public_key_b64 must be valid base64 of a 1952-byte ML-DSA-65 public key',
             },
           };
         }
@@ -385,7 +398,8 @@ export function registerPairRoutes(router: CoreRouter): void {
       const pairedAfter = getDevice(result.deviceId);
       if (result.standardPersonas !== undefined) {
         if (pairedAfter !== null && pairedAfter.role === 'agent') {
-          for (const persona of result.standardPersonas) grantStandingAccess(pairedAfter.did, persona, result.deviceId);
+          for (const persona of result.standardPersonas)
+            grantStandingAccess(pairedAfter.did, persona, result.deviceId);
         }
       }
       // PQC Phase 1 & 2: register the device's X-Wing encryption key and/or
