@@ -22,6 +22,7 @@ import {
 } from '@dina/core';
 import { createReminder, listByPersona } from '@dina/core/reminders';
 
+import { MOCK_DOCUMENT_DIR } from '../../__mocks__/expo-file-system';
 import { resetKeychainMock } from '../../__mocks__/react-native-keychain';
 import { peekActiveProvider, saveActiveProvider } from '../../src/ai/active_provider';
 import {
@@ -44,7 +45,8 @@ import {
   shutdownAllPersistence,
 } from '../../src/storage/init';
 
-const DIR = '/tmp/dina-test/';
+// The mocked document directory, unique to this Jest worker.
+const DIR = MOCK_DOCUMENT_DIR;
 const realFetch = globalThis.fetch;
 
 function words(m: string): string[] {

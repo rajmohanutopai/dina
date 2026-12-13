@@ -52,10 +52,18 @@ function makeEntry(name: string): MockEntry {
   };
 }
 
+/**
+ * The mocked document directory, one per Jest worker. Suites that open real
+ * SQLite files here also delete the directory between tests; a shared path
+ * let one worker wipe another's databases mid-test when suites ran in
+ * parallel (CI), so each worker gets its own.
+ */
+export const MOCK_DOCUMENT_DIR = `/tmp/dina-test-${process.env.JEST_WORKER_ID ?? '0'}/`;
+
 export const Paths = {
   document: {
     get uri(): string {
-      return 'file:///tmp/dina-test/';
+      return `file://${MOCK_DOCUMENT_DIR}`;
     },
     get exists(): boolean {
       return exists;

@@ -62,6 +62,13 @@ const packMock = beginCountryPackInstall as jest.MockedFunction<typeof beginCoun
 const checkMock = checkRunnerPairing as jest.MockedFunction<typeof checkRunnerPairing>;
 const confirmMock = confirmPluginInstall as jest.MockedFunction<typeof confirmPluginInstall>;
 const declineMock = declinePluginInstall as jest.MockedFunction<typeof declinePluginInstall>;
+
+// The teardown tests wait for a decline to settle and the consent card to
+// leave. In this test setup that lands on the card's one-second countdown
+// tick, so each takes about 1.5 s on a laptop, and a busy CI runner running
+// suites in parallel can triple that: past Jest's 5 s default.
+const TEARDOWN_WAIT_MS = 8_000;
+const TEARDOWN_TEST_MS = 15_000;
 const loadMock = loadPlugins as jest.MockedFunction<typeof loadPlugins>;
 const uninstallMock = uninstallPlugin as jest.MockedFunction<typeof uninstallPlugin>;
 
@@ -229,17 +236,21 @@ describe('PluginsScreen — country packs (§5.D)', () => {
     );
   });
 
-  it('Cancel on a staged pack tears the pending install down like any other', async () => {
-    packMock.mockResolvedValue({ state: 'staged', consent: PACK_CONSENT });
-    const screen = render(<PluginsScreen />);
-    fireEvent.press(screen.getByTestId('plugins-country-pack-install-in'));
-    await waitFor(() => expect(screen.getByTestId('plugin-consent-card-inst-in')).toBeTruthy());
-    fireEvent.press(screen.getByTestId('plugins-dismiss-pending'));
-    await waitFor(() => expect(screen.queryByTestId('plugin-consent-card-inst-in')).toBeNull(), {
-      timeout: 3000,
-    });
-    expect(declineMock).toHaveBeenCalledWith('inst-in');
-  });
+  it(
+    'Cancel on a staged pack tears the pending install down like any other',
+    async () => {
+      packMock.mockResolvedValue({ state: 'staged', consent: PACK_CONSENT });
+      const screen = render(<PluginsScreen />);
+      fireEvent.press(screen.getByTestId('plugins-country-pack-install-in'));
+      await waitFor(() => expect(screen.getByTestId('plugin-consent-card-inst-in')).toBeTruthy());
+      fireEvent.press(screen.getByTestId('plugins-dismiss-pending'));
+      await waitFor(() => expect(screen.queryByTestId('plugin-consent-card-inst-in')).toBeNull(), {
+        timeout: TEARDOWN_WAIT_MS,
+      });
+      expect(declineMock).toHaveBeenCalledWith('inst-in');
+    },
+    TEARDOWN_TEST_MS,
+  );
 });
 
 describe('PluginsScreen — uninstall', () => {
@@ -375,37 +386,47 @@ describe('PluginsScreen — begin → consent', () => {
     expect(getByTestId('plugin-row-inst-old')).toBeTruthy();
   });
 
-  it('Cancel on a pending consent tears the staged install down', async () => {
-    const screen = render(<PluginsScreen />);
-    await stage(screen);
+  it(
+    'Cancel on a pending consent tears the staged install down',
+    async () => {
+      const screen = render(<PluginsScreen />);
+      await stage(screen);
 
-    fireEvent.press(screen.getByTestId('plugins-dismiss-pending'));
-    // The decline is a resolved promise settled through `.finally`; on a cold
-    // ts-jest transform cache the first tick can exceed RNTL's 1 s default.
-    await waitFor(() => expect(screen.queryByTestId('plugin-consent-card-inst-9')).toBeNull(), {
-      timeout: 3000,
-    });
-    expect(declineMock).toHaveBeenCalledWith('inst-9');
-  });
+      fireEvent.press(screen.getByTestId('plugins-dismiss-pending'));
+      // The decline is a resolved promise settled through `.finally`; on a cold
+      // ts-jest transform cache the first tick can exceed RNTL's 1 s default.
+      await waitFor(() => expect(screen.queryByTestId('plugin-consent-card-inst-9')).toBeNull(), {
+        timeout: TEARDOWN_WAIT_MS,
+      });
+      expect(declineMock).toHaveBeenCalledWith('inst-9');
+    },
+    TEARDOWN_TEST_MS,
+  );
 
-  it('a failed confirm tears the staged install down so nothing lingers with no card', async () => {
-    checkMock.mockResolvedValue({ state: 'bound', deviceDid: 'did:key:z6MkRunner' });
-    confirmMock.mockResolvedValue({ ok: false, error: 'consent refused' });
-    const screen = render(<PluginsScreen />);
-    await stage(screen);
+  it(
+    'a failed confirm tears the staged install down so nothing lingers with no card',
+    async () => {
+      checkMock.mockResolvedValue({ state: 'bound', deviceDid: 'did:key:z6MkRunner' });
+      confirmMock.mockResolvedValue({ ok: false, error: 'consent refused' });
+      const screen = render(<PluginsScreen />);
+      await stage(screen);
 
-    await waitFor(() =>
-      expect(screen.getByTestId('plugin-consent-install-inst-9').props.accessibilityState).toEqual({
-        disabled: false,
-      }),
-    );
-    fireEvent.press(screen.getByTestId('plugin-consent-install-inst-9'));
-    await waitFor(() => expect(screen.queryByTestId('plugin-consent-card-inst-9')).toBeNull(), {
-      timeout: 3000,
-    });
-    expect(declineMock).toHaveBeenCalledWith('inst-9');
-    expect(mockShowMessage).toHaveBeenCalledWith('Install failed', 'consent refused');
-  });
+      await waitFor(() =>
+        expect(
+          screen.getByTestId('plugin-consent-install-inst-9').props.accessibilityState,
+        ).toEqual({
+          disabled: false,
+        }),
+      );
+      fireEvent.press(screen.getByTestId('plugin-consent-install-inst-9'));
+      await waitFor(() => expect(screen.queryByTestId('plugin-consent-card-inst-9')).toBeNull(), {
+        timeout: TEARDOWN_WAIT_MS,
+      });
+      expect(declineMock).toHaveBeenCalledWith('inst-9');
+      expect(mockShowMessage).toHaveBeenCalledWith('Install failed', 'consent refused');
+    },
+    TEARDOWN_TEST_MS,
+  );
 
   it('LEAVING the screen with a consent undecided declines it (§15.3 one cleanup path)', async () => {
     const screen = render(<PluginsScreen />);
