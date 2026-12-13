@@ -111,6 +111,9 @@ class DinaClient:
                 homenode_did=config.homenode_did or None,
                 timeout=config.timeout,
                 identity=self._identity,
+                homenode_xwing_pub_b64=config.homenode_xwing_pub or None,
+                homenode_xwing_key_id=config.homenode_xwing_key_id,
+                pq_pinned=config.homenode_pq_pinned,
             )
         except TransportError as exc:
             raise DinaClientError(
@@ -204,6 +207,16 @@ class DinaClient:
         headers["X-Timestamp"] = ts
         headers["X-Nonce"] = nonce
         headers["X-Signature"] = sig
+        pq_sig = self._identity.sign_request_pq(
+            method,
+            path,
+            ts,
+            nonce,
+            body_bytes,
+            query=query,
+        )
+        if isinstance(pq_sig, str) and pq_sig:
+            headers["X-Signature-PQ"] = pq_sig
         # X-Request-ID is the per-client trace correlation header — same
         # for every call this client makes, so logs can be grouped to one
         # CLI invocation. Distinct from the per-call RPC envelope ID below.

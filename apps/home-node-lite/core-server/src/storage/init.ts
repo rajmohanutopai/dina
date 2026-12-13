@@ -124,6 +124,9 @@ import {
   PlanStore,
   SQLiteAskRecordRepository,
   SqliteNotificationLogRepository,
+  hydrateDevicePqKeys,
+  hydratePeerPqKeys,
+  hydratePeerPqSigningKeys,
   type ArchivePersonaSource,
   type PersonaTier,
 } from '@dina/core';
@@ -384,6 +387,9 @@ export async function initializeStorage(
   // (workflow claim, service.query) lands as caller-type 'unknown'
   // and 403s. Matches mobile's boot_capabilities.ts.
   await hydrateDeviceRegistry();
+  await hydrateDevicePqKeys();
+  await hydratePeerPqKeys();
+  await hydratePeerPqSigningKeys();
   // The working-memory ToC (GET /v1/memory/toc) reads the per-persona topic
   // stores opened above, as on the phone. Without it the intent classifier
   // on a server saw an empty ToC for every ask.

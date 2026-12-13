@@ -18,7 +18,7 @@
   "packageManager": "npm@11.3.0",
   "scripts": {
     "build": "tsc --build",
-    "test": "if find packages apps/home-node-lite apps/mobile -maxdepth 2 -name package.json 2>/dev/null | grep -q .; then npm test --workspaces --if-present; else echo 'TS workspace is empty \u2014 npm test skipped. (Phase 1 will populate packages/.)'; fi",
+    "test": "if find packages apps/home-node-lite apps/mobile -maxdepth 2 -name package.json 2>/dev/null | grep -q .; then npm test --workspaces --if-present; else echo 'TS workspace is empty — npm test skipped. (Phase 1 will populate packages/.)'; fi",
     "test:safe": "node scripts/test/safe_test.mjs",
     "lint": "eslint --no-error-on-unmatched-pattern \"packages/**/*.{ts,tsx,mts,cts}\" \"apps/**/*.{ts,tsx,mts,cts}\"",
     "format": "prettier --check \"packages/**/*.{ts,tsx,json,md}\" \"apps/**/*.{ts,tsx,json,md}\"",
@@ -54,6 +54,7 @@
     "@noble/curves": "^2.2.0",
     "@noble/ed25519": "^3.1.0",
     "@noble/hashes": "^2.2.0",
+    "@noble/post-quantum": "0.8.0",
     "@scure/base": "^2.0.0",
     "@scure/bip39": "^2.0.1",
     "hash-wasm": "^4.12.0"

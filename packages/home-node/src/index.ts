@@ -45,6 +45,21 @@ export { makeResolveSender, pickEd25519VerificationMethod } from './resolve_send
 export type { MakeResolveSenderOptions } from './resolve_sender';
 export { makeSendD2D, makeOutboxRedeliver } from './send_d2d';
 export type { MakeSendD2DOptions, SendD2D } from './send_d2d';
+export {
+  extractPdsEndpointFromDidDoc,
+  publishNodeEncryptionKeyToPds,
+  publishNodeSigningKeyToPds,
+  resolvePeerEncryptionKey,
+  resolvePeerSigningKey,
+} from './pqc_key_directory';
+export type {
+  PublishNodeEncryptionKeyOptions,
+  PublishNodeEncryptionKeyResult,
+  PublishNodeSigningKeyOptions,
+  PublishNodeSigningKeyResult,
+  ResolvePeerEncryptionKeyOptions,
+  ResolvePeerSigningKeyOptions,
+} from './pqc_key_directory';
 export { toServiceResponseBody } from './service_runtime';
 export { stripRepoEnvelope, wireCommerceEpoch } from './commerce_epoch';
 export type {

@@ -35,6 +35,7 @@ import { ownerPresenceRefusal } from '../../commerce/owner_presence';
 import { beginFirstPartyInstall } from '../../commerce/reference_install';
 import { getCommerceRuntime } from '../../commerce/runtime';
 import { revokePluginDeviceForTeardown } from '../../devices/registry';
+import { getActiveNodeXWingPubHashHex } from '../../crypto/pqc_store';
 import { getNodeDID } from '../../pairing/ceremony';
 import { buildAgentSetupCode } from '../../pairing/setup_code';
 import {
@@ -161,6 +162,7 @@ export function registerPluginInstallRoutes(
     try {
       const issued = issueRunnerPairingCode(install);
       const nodeDid = getNodeDID();
+      const pqHash = getActiveNodeXWingPubHashHex() ?? undefined;
       const setupCode =
         msgboxURL !== undefined && nodeDid !== null
           ? buildAgentSetupCode({
@@ -168,6 +170,7 @@ export function registerPluginInstallRoutes(
               homenodeDid: nodeDid,
               deviceName: install.pluginId,
               code: issued.code,
+              ...(pqHash !== undefined ? { nodeXWingPubHashHex: pqHash } : {}),
             })
           : undefined;
       return {

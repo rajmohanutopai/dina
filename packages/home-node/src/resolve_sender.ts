@@ -26,6 +26,8 @@
 import { getContact, multibaseToPublicKey } from '@dina/core';
 import { DIDResolver } from '@dina/core/runtime';
 
+import { resolvePeerSigningKey } from './pqc_key_directory';
+
 import type { ResolvedSender } from '@dina/core';
 import type { ResolvedDID } from '@dina/core/runtime';
 
@@ -109,6 +111,22 @@ export function makeResolveSender(
     try {
       const resolved = await resolver.resolve(did);
       const sender = fromDocument(resolved, trust);
+      // PQC Phase 2: best-effort resolve & pin the sender's ML-DSA-65 signing
+      // key from their PDS (#atproto_pds) so receiveD2D enforces hybrid
+      // verification. If the peer was already pinned and PDS is unreachable,
+      // receiveD2D still enforces the previously pinned key from kv_store.
+      const primaryKey = sender.keys[0];
+      if (primaryKey !== undefined && !did.startsWith('did:key:')) {
+        try {
+          await resolvePeerSigningKey({
+            did,
+            didDocument: resolved.document,
+            signingPublicKey: primaryKey,
+          });
+        } catch {
+          // Non-fatal here: pinned key stays enforced in receiveD2D.
+        }
+      }
       const stale =
         resolved.source === 'cache' &&
         !did.startsWith('did:key:') &&

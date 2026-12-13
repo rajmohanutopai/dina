@@ -12,7 +12,12 @@
  * Source: ARCHITECTURE.md Tasks 6.8–6.12
  */
 
+import { sha256 } from '@noble/hashes/sha2.js';
+import { base64 } from '@scure/base';
+
 import {
+  PQC_D2D_SIG_CONTEXT,
+  buildD2dPqSigningInput,
   parseServiceListingUri,
   validateServiceOfferBody,
   validateServiceGrantRequestBody,
@@ -25,8 +30,8 @@ import {
 import { appendAudit, sanitizeAuditDetail } from '../audit/service';
 import { applyInboundBuyerResponse } from '../commerce/buyer_response';
 import { isCommerceCapability, isCommerceWireCapability } from '../commerce/capability_names';
-import { getCommerceRuntime } from '../commerce/runtime';
 import { getInviteService } from '../commerce/invite_compose';
+import { getCommerceRuntime } from '../commerce/runtime';
 import { handleConsentMessage } from '../commitment/evidence_handler';
 import { handleOptionMessage } from '../commitment/option_handler';
 import { getServiceOfferRepository } from '../contacts/service_offers_repository';
@@ -35,6 +40,8 @@ import {
   getBookingStore,
   reconcileBookingReminders,
 } from '../coordination/group_booking';
+import { PqcDowngradeError, verifyMlDsa65 } from '../crypto/pqc';
+import { getPeerPqSigningKey, isPeerPqPinned } from '../crypto/pqc_store';
 import { getNodeDID } from '../pairing/ceremony';
 import {
   evaluateServiceIngressBypass,
@@ -58,7 +65,7 @@ import { WorkflowConflictError } from '../workflow/repository';
 import { getWorkflowService } from '../workflow/service';
 
 
-import { unsealMessage, type D2DPayload, type DinaMessage } from './envelope';
+import { buildMessage, unsealMessage, type D2DPayload, type DinaMessage } from './envelope';
 import {
   alwaysPasses,
   isValidV1Type,
@@ -190,14 +197,34 @@ export function receiveD2D(
   senderTrust: string,
   options: ReceivePipelineOptions = {},
 ): ReceivePipelineResult {
-  // 1. Unseal
+  // 1. Unseal (auto-detect DPQ2 vs v1 NaCl; enforce anti-downgrade for PQ-pinned senders)
   let message;
   let signatureHex: string;
+  let ciphertextBytes: Uint8Array;
+  let pqSignatureB64: string | undefined;
+  let pqSigKeyId: number | undefined;
   try {
-    const unsealed = unsealMessage(payload, recipientPub, recipientPriv);
+    const senderPinned =
+      options.authenticatedFromDID !== undefined && options.authenticatedFromDID !== ''
+        ? isPeerPqPinned(options.authenticatedFromDID)
+        : false;
+    const unsealed = unsealMessage(payload, recipientPub, recipientPriv, {
+      pqPinned: senderPinned,
+    });
     message = unsealed.message;
     signatureHex = unsealed.signatureHex;
+    ciphertextBytes = unsealed.ciphertextBytes;
+    pqSignatureB64 = unsealed.pqSignatureB64;
+    pqSigKeyId = unsealed.pqSigKeyId;
   } catch (err) {
+    if (err instanceof PqcDowngradeError && options.authenticatedFromDID) {
+      appendAudit(
+        options.authenticatedFromDID,
+        'pq_downgrade_rejected',
+        options.authenticatedToDID ?? 'self',
+        'direction=inbound_d2d',
+      );
+    }
     return {
       action: 'dropped',
       signatureValid: false,
@@ -205,7 +232,7 @@ export function receiveD2D(
     };
   }
 
-  // 2. Verify signature
+  // 2. Verify classical Ed25519 signature
   const signatureValid = verifyMessage(message, signatureHex, senderVerificationKeys);
   if (!signatureValid) {
     appendAudit(message.from, 'd2d_recv_bad_sig', message.to, `id=${message.id}`);
@@ -217,6 +244,56 @@ export function receiveD2D(
       signatureValid: false,
       reason: 'Signature verification failed',
     };
+  }
+
+  // 2a. Phase 2 hybrid ML-DSA-65 signature verification (PQC-I1 & PQC-I6).
+  //     When the transport-authenticated sender has a pinned ML-DSA-65 signing
+  //     key, `s_pq` MUST be present and MUST verify over
+  //     `SHA-256(canonicalJson) || SHA-256(ciphertextBytes)`.
+  const sigPeerDid = options.authenticatedFromDID ?? message.from;
+  const peerPqSig = sigPeerDid ? getPeerPqSigningKey(sigPeerDid) : null;
+  if (peerPqSig !== null && peerPqSig.pqPinned) {
+    if (typeof pqSignatureB64 !== 'string' || pqSignatureB64.trim() === '') {
+      appendAudit(sigPeerDid, 'pq_sig_downgrade_rejected', message.to, `id=${message.id}`);
+      return {
+        action: 'dropped',
+        messageId: message.id,
+        messageType: message.type,
+        senderDID: message.from,
+        signatureValid: false,
+        reason: 'Hybrid PQ signature (s_pq) required for PQ-signing-pinned sender',
+      };
+    }
+    let pqSigOk = false;
+    try {
+      const pqSigBytes = base64.decode(pqSignatureB64.trim());
+      const canonicalBytes = new TextEncoder().encode(buildMessage(message));
+      const digestPair = buildD2dPqSigningInput(sha256(canonicalBytes), sha256(ciphertextBytes));
+      const candidateKeys: Uint8Array[] = [];
+      if (pqSigKeyId !== undefined && pqSigKeyId === peerPqSig.keyId) {
+        candidateKeys.push(peerPqSig.publicKey);
+      } else if (pqSigKeyId !== undefined && peerPqSig.previousKeys[pqSigKeyId] !== undefined) {
+        candidateKeys.push(peerPqSig.previousKeys[pqSigKeyId]);
+      } else {
+        candidateKeys.push(peerPqSig.publicKey, ...Object.values(peerPqSig.previousKeys));
+      }
+      pqSigOk = candidateKeys.some((pk) =>
+        verifyMlDsa65(pqSigBytes, digestPair, pk, PQC_D2D_SIG_CONTEXT),
+      );
+    } catch {
+      pqSigOk = false;
+    }
+    if (!pqSigOk) {
+      appendAudit(sigPeerDid, 'd2d_recv_bad_pq_sig', message.to, `id=${message.id}`);
+      return {
+        action: 'dropped',
+        messageId: message.id,
+        messageType: message.type,
+        senderDID: message.from,
+        signatureValid: false,
+        reason: 'Hybrid ML-DSA-65 signature verification failed',
+      };
+    }
   }
 
   // 2b. Sender binding (transport authenticity). A valid signature only

@@ -16,10 +16,25 @@ import type { CardSpec } from '../services/card-spec';
  * wire shape third-party implementers MUST produce.
  */
 export interface D2DPayload {
-  /** Base64-encoded NaCl sealed ciphertext. */
+  /**
+   * Optional envelope version. Omitted or `1` = legacy v1 NaCl sealed box;
+   * `2` = hybrid post-quantum `DPQ2` sealed box (X-Wing + AES-256-GCM).
+   * When `v === 2`, receivers MUST require `c` to decode to a `DPQ2` envelope.
+   */
+  v?: 1 | 2;
+  /** Base64-encoded sealed ciphertext (v1 NaCl or v2 DPQ2). */
   c: string;
   /** Hex-encoded Ed25519 signature over the plaintext JSON. */
   s: string;
+  /**
+   * Optional Phase 2 hybrid post-quantum signature: standard base64 of the
+   * 3,309-byte FIPS 204 ML-DSA-65 signature over
+   * `SHA-256(canonical_json) || SHA-256(ciphertext_bytes)` with context
+   * `"dina:d2d:sig:v2"`. Required when sender has a pinned ML-DSA-65 signing key.
+   */
+  s_pq?: string;
+  /** Optional sender ML-DSA-65 signing key generation (default 0). */
+  sig_key_id?: number;
 }
 
 /** Body carried by the contact-only `talk.message.v1` D2D family. */

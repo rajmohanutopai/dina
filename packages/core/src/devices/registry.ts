@@ -25,6 +25,7 @@ import {
 } from '../auth/caller_type';
 import { clearStaffPresence } from '../commerce/owner_presence';
 import { getCommerceRuntime } from '../commerce/runtime';
+import { revokeDevicePqKey } from '../crypto/pqc_store';
 import { multibaseToPublicKey, deriveDIDKey } from '../identity/did';
 import { kvDelete, kvList, kvSet } from '../kv/store';
 import { recordDecisionSafe } from '../plugins/decisions';
@@ -298,6 +299,9 @@ export function revokeDevice(deviceId: string): boolean {
   cutDeviceAccess(device);
   device.revoked = true;
   if (device.did !== '') {
+    void revokeDevicePqKey(device.did).catch(() => {
+      /* best-effort cleanup on sync revoke */
+    });
     // Legacy sync callers cannot report cascade durability, but they must still
     // cut live reasoning authority immediately. The durable path below repeats
     // this idempotently and reports partial-repository failures.

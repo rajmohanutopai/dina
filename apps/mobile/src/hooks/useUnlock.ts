@@ -24,6 +24,8 @@ import {
   deriveUcpIdentity,
   getPublicKey,
   installUcpIdentity,
+  initNodePqcFromMasterSeed,
+  clearNodeXWingKeyring,
   listPersonas,
   unwrapSeed,
   type WrappedSeed,
@@ -188,6 +190,10 @@ export async function unlock(passphrase: string, wrappedSeed: WrappedSeed): Prom
       throw err;
     }
   }
+  // PQC Phase 1 & 2: derive & load the Home Node's X-Wing encryption keypair
+  // and ML-DSA-65 signing keypair from the unlocked master seed (both cleared
+  // on lock/seal in closeVault via clearNodeXWingKeyring).
+  await initNodePqcFromMasterSeed(masterSeed);
 
   // 5. Open ALL personas via the shared lifecycle helper. The in-app
   //    user has full access by definition (they hold the master seed
@@ -452,6 +458,7 @@ export async function closeVault(): Promise<void> {
   await stopUcp();
   installUcpIdentity(null);
   installBackupIdentity(null);
+  clearNodeXWingKeyring();
   // Close all open personas in the in-memory registry so the next unlock()
   // starts from the correct initial state. openBootPersonas() checks
   // !isOpen before re-opening — without this reset it finds them already

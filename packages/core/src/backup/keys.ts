@@ -10,11 +10,13 @@
  * The store files copies under `backupId`, never under the DID.
  */
 
+import { hkdf } from '@noble/hashes/hkdf.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 
 import { getPublicKey } from '../crypto/ed25519';
 import { BACKUP_SALT, deriveBackupKey, deriveBackupSignSeed } from '../crypto/hkdf';
+import { mldsa65KeypairFromSeed, type MlDsa65Keypair } from '../crypto/pqc';
 
 export interface BackupIdentity {
   /** AES-256-GCM key the copies are sealed under. */
@@ -24,6 +26,8 @@ export interface BackupIdentity {
   publicKey: Uint8Array;
   /** 64 hex characters. */
   backupId: string;
+  /** Phase 2: ML-DSA-65 signing keypair for `.dina` v3 hybrid backup signatures. */
+  pqSigningKey?: MlDsa65Keypair;
 }
 
 export function backupIdForPublicKey(publicKey: Uint8Array): string {
@@ -35,5 +39,13 @@ export function deriveBackupIdentity(masterSeed: Uint8Array): BackupIdentity {
   const key = deriveBackupKey(masterSeed, BACKUP_SALT);
   const signSeed = deriveBackupSignSeed(masterSeed, BACKUP_SALT);
   const publicKey = getPublicKey(signSeed);
-  return { key, signSeed, publicKey, backupId: backupIdForPublicKey(publicKey) };
+  const pqSignSeed = hkdf(
+    sha256,
+    masterSeed.length === 32 ? masterSeed : masterSeed.subarray(0, 32),
+    BACKUP_SALT,
+    new TextEncoder().encode('dina:backup:sign:mldsa65:v1'),
+    32,
+  );
+  const pqSigningKey = mldsa65KeypairFromSeed(pqSignSeed, 0);
+  return { key, signSeed, publicKey, backupId: backupIdForPublicKey(publicKey), pqSigningKey };
 }

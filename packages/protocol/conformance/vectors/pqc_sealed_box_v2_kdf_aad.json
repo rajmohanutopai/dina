@@ -1,0 +1,95 @@
+{
+  "name": "pqc_sealed_box_v2_kdf_aad",
+  "status": "frozen",
+  "description": "Frozen L2 conformance vector for Dina DPQ2 post-quantum hybrid sealed-box: deterministic HKDF seed derivation, CFRG X-Wing SHA3-256 combiner, recipient-binding KDF salt, HKDF-SHA256 key/nonce schedule, key-committing AAD, and AES-256-GCM encrypt/decrypt. Cross-verified byte-for-byte in both Node (@noble/hashes + @noble/ciphers) and Python (hashlib + cryptography).",
+  "level": "L2",
+  "task": "PQC-1",
+  "producer": {
+    "tool": "@noble/hashes + @noble/ciphers (Node 22), cross-verified with Python 3 hashlib + cryptography 46.0.6",
+    "frozen_at": "2026-12-13"
+  },
+  "seed_derivation": {
+    "pq_salt_domain": "dina:pq:salt:v1",
+    "expected_pq_salt_hex": "12abe890eb1cdb38ec9c9fe38a4b054a6575c63c131465d0f9db7d2c676e4229",
+    "master_seed_hex": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+    "cases": [
+      {
+        "name": "xwing_gen_0",
+        "info_utf8": "dina:pq:xwing:v1:0",
+        "expected_seed_hex": "f66e32b51b117798611b4c96b022ebc81adbdf7631e776126025d177d8492ada"
+      },
+      {
+        "name": "xwing_gen_1",
+        "info_utf8": "dina:pq:xwing:v1:1",
+        "expected_seed_hex": "4fcec23b5937b1982c1c9ded6f801eed7f295d61f997d592371d0643414f0582"
+      },
+      {
+        "name": "mldsa65_gen_0",
+        "info_utf8": "dina:pq:mldsa65:v1:0",
+        "expected_seed_hex": "7aaa56591bf7e8ac59fa5ea77625a2ccae7f18b1f0d7a5169fd62d39fab6cc75"
+      }
+    ]
+  },
+  "xwing_combiner": {
+    "formula": "SHA3-256(ss_m || ss_x || ct_x || pk_x || label)",
+    "ss_m_hex": "1111111111111111111111111111111111111111111111111111111111111111",
+    "ss_x_hex": "2222222222222222222222222222222222222222222222222222222222222222",
+    "ct_x_hex": "3333333333333333333333333333333333333333333333333333333333333333",
+    "pk_x_hex": "4444444444444444444444444444444444444444444444444444444444444444",
+    "label_hex": "5c2e2f2f5e5c",
+    "expected_ss_hex": "40ad7dbc0dd87305287bd9a9104f5dc064db038a8ac3da443fe3a090a272e2d5"
+  },
+  "dpq2_kdf_aead": {
+    "description": "Synthetic 1216-byte recipient_pk and 1120-byte enc generated deterministically so implementations can verify KDF, AAD, and AES-256-GCM independently of ML-KEM-768.",
+    "recipient_pk_generator": "Uint8Array(1216) where byte[i] = (i * 13 + 7) & 0xff",
+    "enc_generator": "Uint8Array(1120) where byte[i] = (i * 29 + 3) & 0xff",
+    "shared_secret_hex": "40ad7dbc0dd87305287bd9a9104f5dc064db038a8ac3da443fe3a090a272e2d5",
+    "kdf_info_utf8": "dina:seal:v2:xwing-aes256gcm",
+    "expected_recipient_pk_sha256_hex": "6e3456bf8b7360229855d355203a62fdcf4c0a426d8beb7c465f93caf5c83a44",
+    "expected_enc_sha256_hex": "80467daddb0c102ede6db832ae5af75472706e51c82e6b911ded95753edcab06",
+    "expected_kdf_salt_hex": "ef4d9e7b547a1823bbed0aefd163ed54dbb4b63eed1e0137d577bf7464e54c9f",
+    "expected_aead_key_hex": "d503a1563f6bee78586cc72e1db14537091fa23f6c88978dbeb1ceec1dda7ec5",
+    "expected_aead_nonce_hex": "931e78bba44665cc410f5855",
+    "cases": [
+      {
+        "name": "hello_dina",
+        "key_id": 0,
+        "expected_header_hex": "4450513201000000",
+        "expected_aad_sha256_hex": "2510510cdab5aed403c996f7113d536ef37ae495eaafebc4ee6ed073431497ac",
+        "plaintext_utf8": "hello dina",
+        "plaintext_hex": "68656c6c6f2064696e61",
+        "expected_ct_tag_hex": "0344e9524e7b145cda2532653030263749fc49c66ec6dffbc6b7",
+        "expected_wire_byte_count": 1154
+      },
+      {
+        "name": "empty",
+        "key_id": 0,
+        "expected_header_hex": "4450513201000000",
+        "expected_aad_sha256_hex": "2510510cdab5aed403c996f7113d536ef37ae495eaafebc4ee6ed073431497ac",
+        "plaintext_utf8": "",
+        "plaintext_hex": "",
+        "expected_ct_tag_hex": "f4aeea5c0c4dafabca389bd65d23fb1b",
+        "expected_wire_byte_count": 1144
+      },
+      {
+        "name": "json_body_rotated_key_id",
+        "key_id": 1,
+        "expected_header_hex": "4450513201000001",
+        "expected_aad_sha256_hex": "e28059d5a4ad6e4f965333242302d1fdf8492d9c005742f1027f0d37bf1ccc79",
+        "plaintext_utf8": "{\"nudge\":\"reach out to Sancho\"}",
+        "plaintext_hex": "7b226e75646765223a227265616368206f757420746f2053616e63686f227d",
+        "expected_ct_tag_hex": "1003eb4b453c15178e669047c31247571bfb27bcc1edf326965124917e2f8b023c40a4a27e32d19f4d8249d9b628b0",
+        "expected_wire_byte_count": 1175
+      }
+    ]
+  },
+  "assertions": {
+    "overhead_bytes": 1144,
+    "overhead_breakdown": "8-byte DPQ2 header || 1120-byte X-Wing ciphertext || 16-byte AES-256-GCM tag",
+    "aad_layout": "header(8) || enc(1120) || SHA-256(recipient_pk)(32) — total 1160 bytes",
+    "tamper_header_fails": true,
+    "tamper_enc_fails": true,
+    "tamper_ct_tag_fails": true,
+    "wrong_recipient_pk_fails": true
+  }
+}

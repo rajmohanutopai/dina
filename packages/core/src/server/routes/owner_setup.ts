@@ -16,6 +16,7 @@
 import { bytesToHex } from '@noble/hashes/utils.js';
 
 import { ownerPresenceRefusal } from '../../commerce/owner_presence';
+import { getActiveNodeXWingPubHashHex } from '../../crypto/pqc_store';
 import {
   getDevice,
   listActiveDevices,
@@ -189,12 +190,14 @@ export function registerOwnerSetupRoutes(
         scope: 'coding',
         ...(standardPersonas !== undefined ? { standardPersonas } : {}),
       });
+      const pqHash = getActiveNodeXWingPubHashHex() ?? undefined;
       return answer(201, {
         setup_code: buildAgentSetupCode({
           msgboxUrl: options.msgboxURL(),
           homenodeDid: nodeDID,
           code,
           deviceName: name,
+          ...(pqHash !== undefined ? { nodeXWingPubHashHex: pqHash } : {}),
         }),
         device_name: name,
         expires_at: expiresAt,
@@ -221,12 +224,14 @@ export function registerOwnerSetupRoutes(
         role: 'agent',
         scope: 'node',
       });
+      const pqHash = getActiveNodeXWingPubHashHex() ?? undefined;
       return answer(201, {
         setup_code: buildAgentSetupCode({
           msgboxUrl: options.msgboxURL(),
           homenodeDid: nodeDID,
           code,
           deviceName: name,
+          ...(pqHash !== undefined ? { nodeXWingPubHashHex: pqHash } : {}),
         }),
         device_name: name,
         expires_at: expiresAt,
@@ -255,6 +260,7 @@ export function registerOwnerSetupRoutes(
     }
     try {
       const { code, expiresAt } = generatePairingCode({ deviceName: name, role: 'staff' });
+      const pqHash = getActiveNodeXWingPubHashHex() ?? undefined;
       return answer(201, {
         setup_code: buildAgentSetupCode({
           msgboxUrl: options.msgboxURL(),
@@ -262,6 +268,7 @@ export function registerOwnerSetupRoutes(
           code,
           deviceName: name,
           nodeSigningPubHex: bytesToHex(nodePub),
+          ...(pqHash !== undefined ? { nodeXWingPubHashHex: pqHash } : {}),
         }),
         device_name: name,
         expires_at: expiresAt,
@@ -288,6 +295,7 @@ export function registerOwnerSetupRoutes(
         role: 'agent',
         scope: 'dot',
       });
+      const pqHash = getActiveNodeXWingPubHashHex() ?? undefined;
       const linkCode =
         label !== ''
           ? `dina-link:${label}:${code}`
@@ -296,6 +304,7 @@ export function registerOwnerSetupRoutes(
               homenodeDid: nodeDID,
               code,
               deviceName: CHATGPT_DEVICE_NAME,
+              ...(pqHash !== undefined ? { nodeXWingPubHashHex: pqHash } : {}),
             });
       return answer(201, { link_code: linkCode, expires_at: expiresAt });
     } catch {

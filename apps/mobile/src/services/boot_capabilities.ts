@@ -87,7 +87,20 @@ import {
   storeItem,
   type DrainerHandle,
   browseRecent,
+  buildSignedPqcEncryptionKeyRecord,
+  buildSignedPqcSigningKeyRecord,
+  getActiveNodeMlDsa65Key,
+  getActiveNodeXWingKey,
+  hydrateDevicePqKeys,
+  hydratePeerPqKeys,
+  hydratePeerPqSigningKeys,
 } from '@dina/core';
+import {
+  PQC_ENCRYPTION_KEY_COLLECTION,
+  PQC_ENCRYPTION_KEY_RKEY,
+  PQC_SIGNING_KEY_COLLECTION,
+  PQC_SIGNING_KEY_RKEY,
+} from '@dina/protocol';
 import { listActiveDevices, revokePluginDeviceForTeardown } from '@dina/core/devices';
 import { DIDResolver, hydrateDeviceRegistry, getDeviceByDID } from '@dina/core/runtime';
 import { makeSendD2D, makeOutboxRedeliver } from '@dina/home-node';
@@ -446,6 +459,9 @@ export async function buildBootInputs(
   // `initializePersistence`'s first-boot gate) because Metro reloads
   // skip that gate but always re-run `buildBootInputs`.
   await hydrateDeviceRegistry();
+  await hydrateDevicePqKeys();
+  await hydratePeerPqKeys();
+  await hydratePeerPqSigningKeys();
   const policies = reconcileDefaultAgentGatingPolicies(did, listActiveDevices());
   // REAL_LIFE_FIXES_2 §7.2: standard personas now need a grant; existing
   // agent pairings keep theirs as audited, revocable standing grants.
@@ -699,6 +715,46 @@ export async function buildBootInputs(
   const isProviderRole = role === 'provider' || role === 'both';
   const { publisher: pdsPublisher, sessionReachable: pdsSessionReachable } =
     await tryBuildPdsPublisher(did, infra, { validateSession: isProviderRole });
+
+  // PQC Phase 1 & 2: best-effort publish this phone's signed X-Wing encryption
+  // key and ML-DSA-65 signing key to its PDS so peers can upgrade to DPQ2 +
+  // hybrid ML-DSA-65 without blocking mobile boot.
+  if (pdsPublisher !== undefined && did.startsWith('did:plc:')) {
+    const activeXWing = getActiveNodeXWingKey();
+    if (activeXWing !== null) {
+      const encRecord = buildSignedPqcEncryptionKeyRecord(
+        did,
+        activeXWing,
+        signingKeypair.privateKey,
+      );
+      void pdsPublisher
+        .putRecord(
+          PQC_ENCRYPTION_KEY_COLLECTION,
+          PQC_ENCRYPTION_KEY_RKEY,
+          encRecord as unknown as Record<string, unknown>,
+        )
+        .catch(() => {
+          /* best-effort: retries on next boot */
+        });
+    }
+    const activeMlDsa65 = getActiveNodeMlDsa65Key();
+    if (activeMlDsa65 !== null) {
+      const sigRecord = buildSignedPqcSigningKeyRecord(
+        did,
+        activeMlDsa65,
+        signingKeypair.privateKey,
+      );
+      void pdsPublisher
+        .putRecord(
+          PQC_SIGNING_KEY_COLLECTION,
+          PQC_SIGNING_KEY_RKEY,
+          sigRecord as unknown as Record<string, unknown>,
+        )
+        .catch(() => {
+          /* best-effort: retries on next boot */
+        });
+    }
+  }
 
   // Tier 1 prompt-provider execution plane (docs/SERVICE_PROVIDER_TIERS.md)
   // — ALWAYS wired, not demo-gated. The runner claims ONLY the reserved

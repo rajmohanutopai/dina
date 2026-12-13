@@ -13,7 +13,8 @@ Dina implementation must reproduce. Each doc points at:
 | Canonical signing  | [canonical-signing.md](./canonical-signing.md) | L2          |
 | D2D envelope       | [d2d-envelope.md](./d2d-envelope.md)        | L2          |
 | Auth handshake     | [auth.md](./auth.md)                        | L3          |
-| Sealed-box         | [sealed-box.md](./sealed-box.md)            | L2 / L3     |
+| Sealed-box (v1)    | [sealed-box.md](./sealed-box.md)            | L2 / L3     |
+| Sealed-box v2 (PQC, draft) | [pqc-sealed-box.md](./pqc-sealed-box.md) | L2 / L3 |
 | PLC DID document   | [plc-document.md](./plc-document.md)        | L1          |
 | Subject ID         | [subject-id.md](./subject-id.md)            | L1          |
 | Service search     | [service-search.md](./service-search.md)    | L1          |

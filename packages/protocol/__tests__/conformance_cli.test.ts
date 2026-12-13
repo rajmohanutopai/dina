@@ -51,17 +51,17 @@ describe('conformance CLI — exit-code contract (task 10.15)', () => {
     const { code, stdout } = runCLI();
     expect(code).toBe(0);
     expect(stdout).toContain('@dina/protocol conformance report');
-    expect(stdout).toContain('passed:         12');
+    expect(stdout).toContain('passed:         15');
     expect(stdout).toContain('failed:         0');
   });
 
   it('prints a PASS line for every frozen vector in the human report', () => {
     const { stdout } = runCLI();
     const passLines = stdout.split('\n').filter((l) => l.trim().startsWith('PASS '));
-    // 12 frozen vectors in the current manifest (9 Phase 1b +
-    // trust_score_v1 + the 2 PLG-1 plugin vectors). Any drift is a
+    // 15 frozen vectors in the current manifest (9 Phase 1b +
+    // trust_score_v1 + 2 PLG-1 plugin vectors + 3 PQC vectors). Any drift is a
     // regression.
-    expect(passLines.length).toBe(12);
+    expect(passLines.length).toBe(15);
   });
 
   it('--json emits parseable machine output with the expected shape', () => {

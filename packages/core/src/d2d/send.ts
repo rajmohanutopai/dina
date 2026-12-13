@@ -18,6 +18,7 @@ import { bytesToHex } from '@noble/hashes/utils.js';
 
 import { appendAudit } from '../audit/service';
 import { isCommerceWireCapability } from '../commerce/capability_names';
+import { getPeerPqKey, isPeerPqPinned } from '../crypto/pqc_store';
 import {
   evaluateServiceEgressBypass,
   type ProviderServiceResolver,
@@ -38,6 +39,10 @@ export interface SendRequest {
   senderDID: string;
   senderPrivateKey: Uint8Array;
   recipientPublicKey: Uint8Array;
+  /** Optional recipient X-Wing (1,216 B) public key for DPQ2 hybrid encryption. */
+  recipientXWingPublicKey?: Uint8Array;
+  /** Optional recipient X-Wing key generation (default 0). */
+  recipientXWingKeyId?: number;
   /** Recipient's MsgBox endpoint (the `serviceEndpoint` from their DID doc's `#dina_messaging`). */
   endpoint: string;
   dataCategories?: string[];
@@ -313,7 +318,35 @@ export async function sendD2D(req: SendRequest): Promise<SendResult> {
   // provider window reservation in place with no release.
   let payloadBytes: Uint8Array;
   try {
-    const payload = sealMessage(message, req.senderPrivateKey, req.recipientPublicKey);
+    const cachedPeerPq = getPeerPqKey(req.recipientDID);
+    const recipientPqc =
+      req.recipientXWingPublicKey !== undefined
+        ? { publicKey: req.recipientXWingPublicKey, keyId: req.recipientXWingKeyId ?? 0 }
+        : cachedPeerPq !== null
+          ? { publicKey: cachedPeerPq.publicKey, keyId: cachedPeerPq.keyId }
+          : null;
+
+    // Anti-downgrade (PQC-I6): never silently drop to v1 for a PQ-pinned peer.
+    if (recipientPqc === null && isPeerPqPinned(req.recipientDID)) {
+      releaseProviderReservation(providerReservation);
+      appendAudit(
+        req.senderDID,
+        'pq_downgrade_rejected',
+        req.recipientDID,
+        `type=${req.messageType} id=${messageId} direction=outbound`,
+      );
+      return {
+        sent: false,
+        messageId,
+        delivered: false,
+        buffered: false,
+        queued: false,
+        deniedAt: 'pq_downgrade_rejected',
+        error: 'Recipient is PQ-pinned but no X-Wing public key is available',
+      };
+    }
+
+    const payload = sealMessage(message, req.senderPrivateKey, req.recipientPublicKey, recipientPqc);
     payloadBytes = new TextEncoder().encode(JSON.stringify(payload));
   } catch (err) {
     // Seal / encoding failed: release any reservation we opened above,

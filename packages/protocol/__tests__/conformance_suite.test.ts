@@ -79,16 +79,17 @@ describe('runConformance — end-to-end runner (task 10.14)', () => {
 
   it('pass count equals the number of frozen-verifiable vectors', () => {
     // 9 Phase 1b vectors (10.5–10.13) + trust_score_v1 (TN-PROTO-004) +
-    // plugin_digests / plugin_release_rkey (PLG-1) — all wired to
-    // verifiers. Bump this counter when a new frozen vector lands.
-    expect(report.summary.passed).toBe(12);
+    // plugin_digests / plugin_release_rkey (PLG-1) +
+    // pqc_sealed_box_v2_kdf_aad / pqc_xwing_sealed_box (PQC-1) +
+    // pqc_mldsa65_hybrid_sig (PQC-6) — all wired to verifiers.
+    expect(report.summary.passed).toBe(15);
   });
 
-  it('every result has a task id in either N.NN or TN-XXX-NNN form', () => {
+  it('every result has a task id in either N.NN, TN-XXX-NNN, PLG-N, or PQC-N form', () => {
     // Phase 1b vectors used dotted task ids ("10.7"); PeerLens vectors
     // use the TN-PROTO-004 / TN-MOB-002 backlog id format; plugin vectors
-    // use the PLG-N task family. All three are valid.
-    const taskIdPattern = /^(\d+\.\d+|TN-[A-Z]+-\d+|PLG-\d+)$/;
+    // use PLG-N; post-quantum vectors use PQC-N.
+    const taskIdPattern = /^(\d+\.\d+|TN-[A-Z]+-\d+|PLG-\d+|PQC-\d+)$/;
     for (const r of report.results) {
       expect(r.task).toMatch(taskIdPattern);
     }

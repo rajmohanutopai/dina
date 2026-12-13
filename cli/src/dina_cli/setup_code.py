@@ -44,6 +44,7 @@ class SetupCode:
     code: str
     device_name: str
     transport: str
+    node_xwing_pub_hash: str | None = None
 
 
 def looks_like_setup_code(raw: str) -> bool:
@@ -106,12 +107,20 @@ def parse_setup_code(raw: str) -> SetupCode:
             f"unknown transport {transport!r} (expected one of {', '.join(_VALID_TRANSPORTS)})"
         )
 
+    node_pq_hash_raw = payload.get("node_pq_hash")
+    node_xwing_pub_hash: str | None = None
+    if isinstance(node_pq_hash_raw, str):
+        candidate = node_pq_hash_raw.strip().lower()
+        if len(candidate) == 64 and all(c in "0123456789abcdef" for c in candidate):
+            node_xwing_pub_hash = candidate
+
     return SetupCode(
         msgbox_url=msgbox_url,
         homenode_did=homenode_did,
         code=code,
         device_name=device_name,
         transport=transport,
+        node_xwing_pub_hash=node_xwing_pub_hash,
     )
 
 

@@ -19,11 +19,16 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 
-import { canonicalJson } from '@dina/protocol';
+import {
+  MLDSA65_SIGNATURE_BYTES,
+  PQC_BACKUP_SIG_CONTEXT,
+  canonicalJson,
+} from '@dina/protocol';
 
 import { DINA_FILE_MAGIC } from '../constants';
 import { aeadDecrypt, aeadEncrypt } from '../crypto/aead';
 import { sign, verify } from '../crypto/ed25519';
+import { signMlDsa65, verifyMlDsa65 } from '../crypto/pqc';
 import {
   decodeArchivePayload,
   encodeArchivePayload,
@@ -32,7 +37,9 @@ import {
 
 import type { BackupIdentity } from './keys';
 
-export const SEALED_BACKUP_VERSION = 2;
+export const SEALED_BACKUP_VERSION_V2 = 2;
+export const SEALED_BACKUP_VERSION_V3 = 3;
+export const SEALED_BACKUP_VERSION = SEALED_BACKUP_VERSION_V3;
 const SIGN_DOMAIN = 'dina:backup:copy:v1\n';
 const SIG_BYTES = 64;
 /** A meta is a few hundred bytes; this bounds a crafted length field. */
@@ -67,10 +74,10 @@ export function countVaultItems(payload: ArchivePayloadV1): number {
   return payload.personas.reduce((n, p) => n + (p.tables.vault_items?.length ?? 0), 0);
 }
 
-function header(): Uint8Array {
+function headerForVersion(version: number): Uint8Array {
   const h = new Uint8Array(5);
   h.set(DINA_FILE_MAGIC, 0);
-  h[4] = SEALED_BACKUP_VERSION;
+  h[4] = version;
   return h;
 }
 
@@ -78,10 +85,19 @@ function signedBytes(meta: BackupCopyMeta): Uint8Array {
   return new TextEncoder().encode(SIGN_DOMAIN + canonicalJson(meta));
 }
 
-/** True when `bytes` is a sealed backup copy rather than a passphrase archive. */
+function backupVersionOf(bytes: Uint8Array): 2 | 3 | null {
+  if (bytes.length <= 5) return null;
+  for (let i = 0; i < DINA_FILE_MAGIC.length; i++) {
+    if (bytes[i] !== DINA_FILE_MAGIC[i]) return null;
+  }
+  const v = bytes[4];
+  if (v === SEALED_BACKUP_VERSION_V2 || v === SEALED_BACKUP_VERSION_V3) return v;
+  return null;
+}
+
+/** True when `bytes` is a sealed backup copy (v2 classical or v3 hybrid PQ). */
 export function isSealedBackup(bytes: Uint8Array): boolean {
-  const h = header();
-  return bytes.length > h.length && h.every((b, i) => bytes[i] === b);
+  return backupVersionOf(bytes) !== null;
 }
 
 export function sealBackup(
@@ -105,13 +121,23 @@ export function sealBackup(
   };
   const metaBytes = new TextEncoder().encode(canonicalJson(meta));
   const sig = sign(identity.signSeed, signedBytes(meta));
-  const inner = new Uint8Array(4 + metaBytes.length + SIG_BYTES + payloadBytes.length);
+  const pqSigningKey = identity.pqSigningKey;
+  const version = pqSigningKey !== undefined ? SEALED_BACKUP_VERSION_V3 : SEALED_BACKUP_VERSION_V2;
+  const pqSig =
+    pqSigningKey !== undefined
+      ? signMlDsa65(metaBytes, pqSigningKey.secretKey, PQC_BACKUP_SIG_CONTEXT)
+      : new Uint8Array(0);
+
+  const inner = new Uint8Array(4 + metaBytes.length + SIG_BYTES + pqSig.length + payloadBytes.length);
   new DataView(inner.buffer).setUint32(0, metaBytes.length, true);
   inner.set(metaBytes, 4);
   inner.set(sig, 4 + metaBytes.length);
-  inner.set(payloadBytes, 4 + metaBytes.length + SIG_BYTES);
+  if (pqSig.length > 0) {
+    inner.set(pqSig, 4 + metaBytes.length + SIG_BYTES);
+  }
+  inner.set(payloadBytes, 4 + metaBytes.length + SIG_BYTES + pqSig.length);
 
-  const h = header();
+  const h = headerForVersion(version);
   const sealed = aeadEncrypt(identity.key, inner, h);
   const out = new Uint8Array(h.length + sealed.length);
   out.set(h, 0);
@@ -155,8 +181,9 @@ function parseMeta(bytes: Uint8Array): BackupCopyMeta {
  * import (`importArchivePayload`) runs the archive's own checks.
  */
 export function openBackup(bytes: Uint8Array, identity: BackupIdentity): OpenedBackup {
-  if (!isSealedBackup(bytes)) throw new BackupSealError('not a sealed backup copy');
-  const h = header();
+  const version = backupVersionOf(bytes);
+  if (version === null) throw new BackupSealError('not a sealed backup copy');
+  const h = headerForVersion(version);
   let inner: Uint8Array;
   try {
     inner = aeadDecrypt(identity.key, bytes.subarray(h.length), h);
@@ -165,14 +192,26 @@ export function openBackup(bytes: Uint8Array, identity: BackupIdentity): OpenedB
   }
   if (inner.length < 4) throw new BackupSealError('truncated copy');
   const metaLen = new DataView(inner.buffer, inner.byteOffset, inner.byteLength).getUint32(0, true);
-  if (metaLen > META_MAX_BYTES || 4 + metaLen + SIG_BYTES > inner.length) {
+  const pqSigLen = version === SEALED_BACKUP_VERSION_V3 ? MLDSA65_SIGNATURE_BYTES : 0;
+  if (metaLen > META_MAX_BYTES || 4 + metaLen + SIG_BYTES + pqSigLen > inner.length) {
     throw new BackupSealError('truncated copy');
   }
-  const meta = parseMeta(inner.subarray(4, 4 + metaLen));
+  const metaBytes = inner.subarray(4, 4 + metaLen);
+  const meta = parseMeta(metaBytes);
   const sig = inner.subarray(4 + metaLen, 4 + metaLen + SIG_BYTES);
-  const payloadBytes = inner.subarray(4 + metaLen + SIG_BYTES);
+  const payloadOffset = 4 + metaLen + SIG_BYTES + pqSigLen;
+  const payloadBytes = inner.subarray(payloadOffset);
   if (!verify(identity.publicKey, signedBytes(meta), sig)) {
     throw new BackupSealError('signature does not verify');
+  }
+  if (version === SEALED_BACKUP_VERSION_V3) {
+    if (identity.pqSigningKey === undefined) {
+      throw new BackupSealError('v3 hybrid backup requires ML-DSA-65 backup signing key');
+    }
+    const pqSig = inner.subarray(4 + metaLen + SIG_BYTES, payloadOffset);
+    if (!verifyMlDsa65(pqSig, metaBytes, identity.pqSigningKey.publicKey, PQC_BACKUP_SIG_CONTEXT)) {
+      throw new BackupSealError('hybrid PQ signature does not verify');
+    }
   }
   if (meta.backup_id !== identity.backupId) {
     throw new BackupSealError('copy belongs to another backup id');

@@ -390,3 +390,8 @@ export * from './run/projections';
 // D2D family ids, the frozen subscribe/ack/event body shapes + validators, and
 // the signed `push.event` projection. See docs/PUSH_SERVICES_ARCHITECTURE.md §7.
 export * from './push/schemas';
+
+// Post-Quantum Cryptography (`DPQ2`) wire contract — X-Wing + HKDF-SHA256 +
+// AES-256-GCM header/AAD/salt codecs, constants, and `com.dinakernel.crypto.encryptionKey`
+// PDS record validation. Zero runtime deps. See docs/PQC_ARCHITECTURE.md.
+export * from './pqc';

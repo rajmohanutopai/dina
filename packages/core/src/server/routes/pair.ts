@@ -27,8 +27,14 @@ import { bytesToHex } from '@noble/hashes/utils.js';
 
 import { ensureDefaultAgentGatingPolicy } from '../../agent/gating_policy';
 import { grantStandingAccess } from '../../agent/standing_grants';
-import { getPersona } from '../../persona/service';
 import { resolveAgentScope, type AgentScope } from '../../auth/agent_scope';
+import { decodeMlDsa65PublicKeyB64, decodeXWingPublicKeyB64 } from '../../crypto/pqc';
+import {
+  getActiveNodeMlDsa65Key,
+  getActiveNodeXWingKey,
+  registerDevicePqKey,
+  registerDevicePqSigningKey,
+} from '../../crypto/pqc_store';
 import { getDevice, persistDeviceDurable, revokeDeviceDurable } from '../../devices/registry';
 import {
   generatePairingCode,
@@ -36,6 +42,7 @@ import {
   getPairingIntent,
   restorePairingCode,
 } from '../../pairing/ceremony';
+import { getPersona } from '../../persona/service';
 
 import type { DeviceRole } from '../../devices/registry';
 import type { CoreRouter } from '../router';
@@ -156,6 +163,50 @@ export function registerPairRoutes(router: CoreRouter): void {
       if (code === '') return { status: 400, body: { error: 'code is required' } };
       if (publicKeyMultibase === '') {
         return { status: 400, body: { error: 'public_key is required' } };
+      }
+
+      // Optional PQ X-Wing public key supplied by PQ-capable clients (PQC Phase 1).
+      const xwingPubB64 =
+        typeof body.xwing_public_key_b64 === 'string' ? body.xwing_public_key_b64.trim() : '';
+      const xwingKeyId =
+        typeof body.xwing_key_id === 'number' &&
+        Number.isInteger(body.xwing_key_id) &&
+        body.xwing_key_id >= 0 &&
+        body.xwing_key_id <= 0xffff
+          ? body.xwing_key_id
+          : 0;
+      if (xwingPubB64 !== '') {
+        try {
+          decodeXWingPublicKeyB64(xwingPubB64);
+        } catch {
+          return {
+            status: 400,
+            body: { error: 'xwing_public_key_b64 must be valid base64 of a 1216-byte X-Wing public key' },
+          };
+        }
+      }
+
+      // Optional PQ ML-DSA-65 signing public key supplied by Phase 2 clients.
+      const mldsa65PubB64 =
+        typeof body.mldsa65_public_key_b64 === 'string' ? body.mldsa65_public_key_b64.trim() : '';
+      const mldsa65KeyId =
+        typeof body.mldsa65_key_id === 'number' &&
+        Number.isInteger(body.mldsa65_key_id) &&
+        body.mldsa65_key_id >= 0 &&
+        body.mldsa65_key_id <= 0xffff
+          ? body.mldsa65_key_id
+          : 0;
+      if (mldsa65PubB64 !== '') {
+        try {
+          decodeMlDsa65PublicKeyB64(mldsa65PubB64);
+        } catch {
+          return {
+            status: 400,
+            body: {
+              error: 'mldsa65_public_key_b64 must be valid base64 of a 1952-byte ML-DSA-65 public key',
+            },
+          };
+        }
       }
 
       // Look up the pair intent first. A null intent means the code
@@ -331,12 +382,23 @@ export function registerPairRoutes(router: CoreRouter): void {
       }
       // REAL_LIFE_FIXES_2 §7.2: the standard personas the owner ticked at
       // initiate become standing read grants for this agent.
+      const pairedAfter = getDevice(result.deviceId);
       if (result.standardPersonas !== undefined) {
-        const paired = getDevice(result.deviceId);
-        if (paired !== null && paired.role === 'agent') {
-          for (const persona of result.standardPersonas) grantStandingAccess(paired.did, persona, result.deviceId);
+        if (pairedAfter !== null && pairedAfter.role === 'agent') {
+          for (const persona of result.standardPersonas) grantStandingAccess(pairedAfter.did, persona, result.deviceId);
         }
       }
+      // PQC Phase 1 & 2: register the device's X-Wing encryption key and/or
+      // ML-DSA-65 signing key (if supplied) and return the Home Node's active
+      // PQ keys in the signed RPC response.
+      if (xwingPubB64 !== '' && pairedAfter !== null) {
+        await registerDevicePqKey(pairedAfter.did, xwingPubB64, xwingKeyId);
+      }
+      if (mldsa65PubB64 !== '' && pairedAfter !== null) {
+        await registerDevicePqSigningKey(pairedAfter.did, mldsa65PubB64, mldsa65KeyId);
+      }
+      const activeNodeXWing = getActiveNodeXWingKey();
+      const activeNodeMlDsa65 = getActiveNodeMlDsa65Key();
       return {
         status: 201,
         body: {
@@ -346,6 +408,19 @@ export function registerPairRoutes(router: CoreRouter): void {
           role: roleRaw,
           ...(scope !== undefined ? { scope } : {}),
           ...(gatingProfile !== undefined ? { gating_profile: gatingProfile } : {}),
+          ...(activeNodeXWing !== null
+            ? {
+                node_xwing_public_key_b64: activeNodeXWing.publicKeyB64,
+                node_xwing_key_id: activeNodeXWing.keyId,
+                node_xwing_pub_hash: activeNodeXWing.publicKeyHashHex,
+              }
+            : {}),
+          ...(activeNodeMlDsa65 !== null
+            ? {
+                node_mldsa65_public_key_b64: activeNodeMlDsa65.publicKeyB64,
+                node_mldsa65_key_id: activeNodeMlDsa65.keyId,
+              }
+            : {}),
         },
       };
     },

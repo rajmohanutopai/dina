@@ -17,6 +17,7 @@
 import { multibaseToPublicKey } from '@dina/core';
 import { DIDResolver, sendD2D as coreSendD2D } from '@dina/core/runtime';
 
+import { resolvePeerEncryptionKey } from './pqc_key_directory';
 import { pickEd25519VerificationMethod } from './resolve_sender';
 
 import type {
@@ -39,6 +40,8 @@ export interface MakeSendD2DOptions {
   defaultMsgboxEndpoint: string;
   /** Optional shared DIDResolver — caches PLC fetches across calls. */
   resolver?: DIDResolver;
+  /** Optional fetch override for PDS `com.dinakernel.crypto.encryptionKey` lookups. */
+  pqcFetch?: typeof globalThis.fetch;
   /**
    * Optional AppView resolver consulted by `coreSendD2D` to bypass
    * the contact gate when the recipient is a published public-service
@@ -93,6 +96,16 @@ export function makeSendD2D(opts: MakeSendD2DOptions): SendD2D {
     const recipientPublicKey = multibaseToPublicKey(vm.publicKeyMultibase);
     const endpoint = resolved.messagingService?.endpoint ?? opts.defaultMsgboxEndpoint;
 
+    // PQC Phase 1: resolve, verify, and pin the recipient's X-Wing key from
+    // their PDS (`com.dinakernel.crypto.encryptionKey/self`) when available.
+    // Throws `PqcDowngradeError` if already PQ-pinned and lookup fails.
+    const peerPq = await resolvePeerEncryptionKey({
+      did: to,
+      didDocument: resolved.document,
+      signingPublicKey: recipientPublicKey,
+      ...(opts.pqcFetch !== undefined ? { fetch: opts.pqcFetch } : {}),
+    });
+
     const result = await coreSendD2D({
       recipientDID: to,
       messageType: type,
@@ -100,6 +113,9 @@ export function makeSendD2D(opts: MakeSendD2DOptions): SendD2D {
       senderDID: opts.senderDID,
       senderPrivateKey: opts.senderPrivateKey,
       recipientPublicKey,
+      ...(peerPq !== null
+        ? { recipientXWingPublicKey: peerPq.publicKey, recipientXWingKeyId: peerPq.keyId }
+        : {}),
       endpoint,
       ...(options?.dataCategories !== undefined ? { dataCategories: options.dataCategories } : {}),
       ...(options?.messageId !== undefined ? { messageId: options.messageId } : {}),
@@ -149,6 +165,13 @@ export function makeOutboxRedeliver(
       const recipientPublicKey = multibaseToPublicKey(vm.publicKeyMultibase);
       const endpoint = resolved.messagingService?.endpoint ?? opts.defaultMsgboxEndpoint;
 
+      const peerPq = await resolvePeerEncryptionKey({
+        did: row.targetDID,
+        didDocument: resolved.document,
+        signingPublicKey: recipientPublicKey,
+        ...(opts.pqcFetch !== undefined ? { fetch: opts.pqcFetch } : {}),
+      });
+
       const result = await coreSendD2D({
         recipientDID: row.targetDID,
         messageType: row.messageType,
@@ -156,6 +179,9 @@ export function makeOutboxRedeliver(
         senderDID: opts.senderDID,
         senderPrivateKey: opts.senderPrivateKey,
         recipientPublicKey,
+        ...(peerPq !== null
+          ? { recipientXWingPublicKey: peerPq.publicKey, recipientXWingKeyId: peerPq.keyId }
+          : {}),
         endpoint,
         suppressEnqueue: true,
         // The row id is the message id of the first send: a retry keeps it,

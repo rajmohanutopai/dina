@@ -17,6 +17,8 @@
  */
 
 
+import { getDevicePqSigningKey } from '../crypto/pqc_store';
+
 import { isScopeAuthorized, requiredScopeFor, resolveAgentScope, type AgentScope } from './agent_scope';
 import { isAuthorized, type CallerType as AuthzCallerType } from './authz';
 import { resolveCallerType, type CallerIdentity } from './caller_type';
@@ -157,6 +159,7 @@ function verifySignedIdentity(req: AuthRequest): VerifiedIdentity | AuthResult {
   // replay cache. The nonce is spent only after the signature is proven
   // (P3.9), so unsigned requests cannot burn a victim's future nonces.
   const did = req.headers['X-DID'];
+  const signaturePq = req.headers['X-Signature-PQ'] ?? req.headers['x-signature-pq'];
   const check = checkRequestSignature(
     {
       method: req.method,
@@ -167,10 +170,12 @@ function verifySignedIdentity(req: AuthRequest): VerifiedIdentity | AuthResult {
       ...(req.headers['X-Timestamp'] === undefined ? {} : { timestamp: req.headers['X-Timestamp'] }),
       ...(req.headers['X-Nonce'] === undefined ? {} : { nonce: req.headers['X-Nonce'] }),
       ...(req.headers['X-Signature'] === undefined ? {} : { signature: req.headers['X-Signature'] }),
+      ...(signaturePq === undefined ? {} : { signaturePq }),
     },
     {
       nonces: replayGuard,
       resolvePublicKey: publicKeyResolver,
+      resolvePqSigningKey: (callerDid) => getDevicePqSigningKey(callerDid)?.publicKey ?? null,
       ...longWindow(req.method, req.path),
     },
   );

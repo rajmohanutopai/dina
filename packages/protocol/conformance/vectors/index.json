@@ -111,6 +111,33 @@
       "status": "frozen",
       "frozen_at": "2026-07-12",
       "summary": "Content-derived release rkey (PLUGIN_ARCHITECTURE.md §5): rkey = base32-lower of the SHA-256 digest inside the release record's CIDv1 (dag-cbor). Enforces immutability — an in-place overwrite fails rkey == f(cid) at every verifier. Re-derivable via packages/protocol/src/plugins/release_rkey.ts :: releaseRkeyFromCid."
+    },
+    {
+      "name": "pqc_sealed_box_v2_kdf_aad",
+      "slot": "pqc_sealed_box_v2_kdf_aad.json",
+      "level": "L2",
+      "task": "PQC-1",
+      "status": "frozen",
+      "frozen_at": "2026-12-13",
+      "summary": "DPQ2 post-quantum hybrid sealed-box L2 primitives — HKDF-SHA256 seed derivation (PQ_SALT + xwing/mldsa65 info), CFRG X-Wing SHA3-256 combiner, recipient-binding KDF salt, HKDF key/nonce schedule, key-committing AAD, and AES-256-GCM across 3 cases. Cross-verified in Node and Python."
+    },
+    {
+      "name": "pqc_xwing_sealed_box",
+      "slot": "pqc_xwing_sealed_box.json",
+      "level": "L3",
+      "task": "PQC-1",
+      "status": "frozen",
+      "frozen_at": "2026-12-13",
+      "summary": "Full L3 DPQ2 post-quantum hybrid sealed-box (X-Wing = X25519 + ML-KEM-768, HKDF-SHA256, AES-256-GCM) decrypt round-trip + tamper-fail vectors across 3 cases (hello_dina, empty, json_body). Ciphertext overhead is 1,144 bytes (8-byte header + 1,120-byte X-Wing enc + 16-byte GCM tag)."
+    },
+    {
+      "name": "pqc_mldsa65_hybrid_sig",
+      "slot": "pqc_mldsa65_hybrid_sig.json",
+      "level": "L3",
+      "task": "PQC-6",
+      "status": "frozen",
+      "frozen_at": "2026-12-13",
+      "summary": "Phase 2 FIPS 204 ML-DSA-65 hybrid signature vectors across D2D (dina:d2d:sig:v2), HTTP request auth (dina:http:auth:v2), and sealed backups v3 (dina:backup:copy:v2). Verifies deterministic keygen + sign + context separation + tamper-fail across Node and Python."
     }
   ]
 }

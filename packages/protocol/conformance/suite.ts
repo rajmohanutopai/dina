@@ -30,8 +30,14 @@ import { createHash, createPublicKey, verify as cryptoVerify } from 'node:crypto
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { gcm } from '@noble/ciphers/aes.js';
 import { blake2b } from '@noble/hashes/blake2.js';
+import { hkdf } from '@noble/hashes/hkdf.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { sha3_256 } from '@noble/hashes/sha3.js';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
+import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js';
+import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
 import { base58 } from '@scure/base';
 
 import { buildCanonicalPayload } from '../src/canonical_sign';
@@ -40,6 +46,16 @@ import { computeScoreV1, type ScoreV1Input, type ScoreV1Output } from '../src/pe
 import { computePluginDigests } from '../src/plugins/digests';
 import { normalizePluginManifest } from '../src/plugins/normalize';
 import { isValidReleaseRkey, releaseRkeyFromCid, sha256DigestFromCid } from '../src/plugins/release_rkey';
+import {
+  DPQ2_KDF_INFO,
+  DPQ2_OKM_BYTES,
+  PQC_SALT_DOMAIN,
+  buildDpq2Aad,
+  buildDpq2Header,
+  buildDpq2SaltInput,
+  buildXWingCombinerInput,
+  parseDpq2Envelope,
+} from '../src/pqc';
 import { buildAuthSignedPayload } from '../src/types/auth_frames';
 
 import type { PluginManifest } from '../src/plugins/types';
@@ -405,13 +421,243 @@ const VERIFIERS: Record<string, Verifier> = {
       // Tamper check — flipping one byte must cause decrypt to throw.
       if (ct.length > 0) {
         const tampered = new Uint8Array(ct);
-        tampered[tampered.length - 1] = tampered[tampered.length - 1]! ^ 0x01;
+        tampered[tampered.length - 1] = (tampered[tampered.length - 1] ?? 0) ^ 0x01;
         try {
           sodium.crypto_box_seal_open(tampered, pub, priv);
           failures.push(`${c.name}:tamper-did-not-fail`);
         } catch {
           // expected
         }
+      }
+    }
+    return { cases: v.cases.length, failures };
+  },
+
+  pqc_sealed_box_v2_kdf_aad(vector) {
+    const v = vector as {
+      seed_derivation: {
+        expected_pq_salt_hex: string;
+        master_seed_hex: string;
+        cases: { name: string; info_utf8: string; expected_seed_hex: string }[];
+      };
+      xwing_combiner: {
+        ss_m_hex: string;
+        ss_x_hex: string;
+        ct_x_hex: string;
+        pk_x_hex: string;
+        expected_ss_hex: string;
+      };
+      dpq2_kdf_aead: {
+        shared_secret_hex: string;
+        expected_recipient_pk_sha256_hex: string;
+        expected_enc_sha256_hex: string;
+        expected_kdf_salt_hex: string;
+        expected_aead_key_hex: string;
+        expected_aead_nonce_hex: string;
+        cases: {
+          name: string;
+          key_id: number;
+          expected_header_hex: string;
+          expected_aad_sha256_hex: string;
+          plaintext_utf8: string;
+          expected_ct_tag_hex: string;
+          expected_wire_byte_count: number;
+        }[];
+      };
+    };
+    const encUtf8 = (s: string) => new TextEncoder().encode(s);
+    const failures: string[] = [];
+
+    const pqSalt = sha256(encUtf8(PQC_SALT_DOMAIN));
+    if (bytesToHex(pqSalt) !== v.seed_derivation.expected_pq_salt_hex) {
+      failures.push('pq_salt');
+    }
+    const masterSeed = hexToBytes(v.seed_derivation.master_seed_hex);
+    for (const sc of v.seed_derivation.cases) {
+      const derived = hkdf(sha256, masterSeed, pqSalt, encUtf8(sc.info_utf8), 32);
+      if (bytesToHex(derived) !== sc.expected_seed_hex) failures.push(`seed:${sc.name}`);
+    }
+
+    const combIn = buildXWingCombinerInput(
+      hexToBytes(v.xwing_combiner.ss_m_hex),
+      hexToBytes(v.xwing_combiner.ss_x_hex),
+      hexToBytes(v.xwing_combiner.ct_x_hex),
+      hexToBytes(v.xwing_combiner.pk_x_hex),
+    );
+    if (bytesToHex(sha3_256(combIn)) !== v.xwing_combiner.expected_ss_hex) {
+      failures.push('xwing_combiner');
+    }
+
+    const recipientPk = new Uint8Array(1216);
+    for (let i = 0; i < 1216; i++) recipientPk[i] = (i * 13 + 7) & 0xff;
+    const enc = new Uint8Array(1120);
+    for (let i = 0; i < 1120; i++) enc[i] = (i * 29 + 3) & 0xff;
+
+    const pkHash = sha256(recipientPk);
+    if (bytesToHex(pkHash) !== v.dpq2_kdf_aead.expected_recipient_pk_sha256_hex) {
+      failures.push('recipient_pk_sha256');
+    }
+    if (bytesToHex(sha256(enc)) !== v.dpq2_kdf_aead.expected_enc_sha256_hex) {
+      failures.push('enc_sha256');
+    }
+    const kdfSalt = sha256(buildDpq2SaltInput(enc, recipientPk));
+    if (bytesToHex(kdfSalt) !== v.dpq2_kdf_aead.expected_kdf_salt_hex) {
+      failures.push('kdf_salt');
+    }
+    const okm = hkdf(
+      sha256,
+      hexToBytes(v.dpq2_kdf_aead.shared_secret_hex),
+      kdfSalt,
+      encUtf8(DPQ2_KDF_INFO),
+      DPQ2_OKM_BYTES,
+    );
+    const aeadKey = okm.subarray(0, 32);
+    const aeadNonce = okm.subarray(32, 44);
+    if (bytesToHex(aeadKey) !== v.dpq2_kdf_aead.expected_aead_key_hex) failures.push('aead_key');
+    if (bytesToHex(aeadNonce) !== v.dpq2_kdf_aead.expected_aead_nonce_hex) {
+      failures.push('aead_nonce');
+    }
+
+    for (const c of v.dpq2_kdf_aead.cases) {
+      const hdr = buildDpq2Header(c.key_id);
+      if (bytesToHex(hdr) !== c.expected_header_hex) failures.push(`${c.name}:header`);
+      const aad = buildDpq2Aad(hdr, enc, pkHash);
+      if (bytesToHex(sha256(aad)) !== c.expected_aad_sha256_hex) failures.push(`${c.name}:aad`);
+      const ctTag = gcm(aeadKey, aeadNonce, aad).encrypt(encUtf8(c.plaintext_utf8));
+      if (bytesToHex(ctTag) !== c.expected_ct_tag_hex) failures.push(`${c.name}:ct_tag`);
+      if (hdr.length + enc.length + ctTag.length !== c.expected_wire_byte_count) {
+        failures.push(`${c.name}:wire_len`);
+      }
+      const pt = new TextDecoder().decode(gcm(aeadKey, aeadNonce, aad).decrypt(ctTag));
+      if (pt !== c.plaintext_utf8) failures.push(`${c.name}:decrypt`);
+    }
+    return {
+      cases: v.seed_derivation.cases.length + 1 + v.dpq2_kdf_aead.cases.length,
+      failures,
+    };
+  },
+
+  pqc_xwing_sealed_box(vector) {
+    const v = vector as {
+      recipient: {
+        xwing_seed_hex: string;
+        public_key_hex: string;
+        public_key_sha256_hex: string;
+      };
+      cases: {
+        name: string;
+        key_id: number;
+        expected_shared_secret_hex: string;
+        expected_plaintext_utf8: string;
+        wire_ciphertext_hex: string;
+        wire_byte_count: number;
+      }[];
+    };
+    const encUtf8 = (s: string) => new TextEncoder().encode(s);
+    const failures: string[] = [];
+
+    const seed = hexToBytes(v.recipient.xwing_seed_hex);
+    const kp = ml_kem768_x25519.keygen(seed);
+    if (bytesToHex(kp.publicKey) !== v.recipient.public_key_hex) {
+      failures.push('recipient:public_key');
+    }
+    const pkHash = sha256(kp.publicKey);
+    if (bytesToHex(pkHash) !== v.recipient.public_key_sha256_hex) {
+      failures.push('recipient:public_key_sha256');
+    }
+
+    for (const c of v.cases) {
+      const wire = hexToBytes(c.wire_ciphertext_hex);
+      if (wire.length !== c.wire_byte_count) {
+        failures.push(`${c.name}:wire_len`);
+        continue;
+      }
+      const parsed = parseDpq2Envelope(wire);
+      if (parsed.keyId !== c.key_id) failures.push(`${c.name}:key_id`);
+      const ss = ml_kem768_x25519.decapsulate(parsed.enc, kp.secretKey);
+      if (bytesToHex(ss) !== c.expected_shared_secret_hex) failures.push(`${c.name}:ss`);
+
+      const kdfSalt = sha256(buildDpq2SaltInput(parsed.enc, kp.publicKey));
+      const okm = hkdf(sha256, ss, kdfSalt, encUtf8(DPQ2_KDF_INFO), DPQ2_OKM_BYTES);
+      const aeadKey = okm.subarray(0, 32);
+      const aeadNonce = okm.subarray(32, 44);
+      const aad = buildDpq2Aad(parsed.header, parsed.enc, pkHash);
+      try {
+        const pt = new TextDecoder().decode(gcm(aeadKey, aeadNonce, aad).decrypt(parsed.ctTag));
+        if (pt !== c.expected_plaintext_utf8) failures.push(`${c.name}:plaintext`);
+      } catch {
+        failures.push(`${c.name}:decrypt-threw`);
+      }
+
+      // Tamper checks: flip a byte in header (key_id), enc, and tag.
+      for (const [label, offset] of [
+        ['tamper-header', 7],
+        ['tamper-enc', 20],
+        ['tamper-tag', wire.length - 1],
+      ] as const) {
+        const bad = new Uint8Array(wire);
+        bad[offset] = (bad[offset] ?? 0) ^ 0x01;
+        try {
+          const bp = parseDpq2Envelope(bad);
+          const bss = ml_kem768_x25519.decapsulate(bp.enc, kp.secretKey);
+          const bsalt = sha256(buildDpq2SaltInput(bp.enc, kp.publicKey));
+          const bokm = hkdf(sha256, bss, bsalt, encUtf8(DPQ2_KDF_INFO), DPQ2_OKM_BYTES);
+          const baad = buildDpq2Aad(bp.header, bp.enc, pkHash);
+          gcm(bokm.subarray(0, 32), bokm.subarray(32, 44), baad).decrypt(bp.ctTag);
+          failures.push(`${c.name}:${label}-did-not-fail`);
+        } catch {
+          // expected
+        }
+      }
+    }
+    return { cases: v.cases.length, failures };
+  },
+
+  pqc_mldsa65_hybrid_sig(vector) {
+    const v = vector as {
+      signer: {
+        mldsa65_seed_hex: string;
+        public_key_hex: string;
+        public_key_sha256_hex: string;
+      };
+      cases: {
+        name: string;
+        context_utf8: string;
+        message_hex: string;
+        expected_signature_hex: string;
+        expected_signature_byte_count: number;
+      }[];
+    };
+    const encUtf8 = (s: string) => new TextEncoder().encode(s);
+    const failures: string[] = [];
+
+    const seed = hexToBytes(v.signer.mldsa65_seed_hex);
+    const kp = ml_dsa65.keygen(seed);
+    if (bytesToHex(kp.publicKey) !== v.signer.public_key_hex) failures.push('signer:public_key');
+    if (bytesToHex(sha256(kp.publicKey)) !== v.signer.public_key_sha256_hex) {
+      failures.push('signer:public_key_sha256');
+    }
+
+    for (const c of v.cases) {
+      const msg = hexToBytes(c.message_hex);
+      const ctx = encUtf8(c.context_utf8);
+      const expectedSig = hexToBytes(c.expected_signature_hex);
+      if (expectedSig.length !== c.expected_signature_byte_count) {
+        failures.push(`${c.name}:sig_len`);
+        continue;
+      }
+      const produced = ml_dsa65.sign(msg, kp.secretKey, { context: ctx, extraEntropy: false });
+      if (bytesToHex(produced) !== c.expected_signature_hex) failures.push(`${c.name}:deterministic_sig`);
+      if (!ml_dsa65.verify(expectedSig, msg, kp.publicKey, { context: ctx })) {
+        failures.push(`${c.name}:verify`);
+      }
+      if (ml_dsa65.verify(expectedSig, msg, kp.publicKey, { context: encUtf8('wrong-ctx') })) {
+        failures.push(`${c.name}:wrong_ctx_did_not_fail`);
+      }
+      const badSig = new Uint8Array(expectedSig);
+      badSig[badSig.length - 1] = (badSig[badSig.length - 1] ?? 0) ^ 0x01;
+      if (ml_dsa65.verify(badSig, msg, kp.publicKey, { context: ctx })) {
+        failures.push(`${c.name}:tamper_sig_did_not_fail`);
       }
     }
     return { cases: v.cases.length, failures };
