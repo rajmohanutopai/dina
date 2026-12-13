@@ -9,6 +9,14 @@ import { randomBytes } from '@noble/ciphers/utils.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 
 import { registerDevice as registerDeviceAuth } from '../../auth/caller_type';
+import { decodeMlDsa65PublicKeyB64, decodeXWingPublicKeyB64 } from '../../crypto/pqc';
+import {
+  getActiveNodeMlDsa65Key,
+  getActiveNodeXWingKey,
+  registerDevicePqKey,
+  registerDevicePqSigningKey,
+  revokeDevicePqKey,
+} from '../../crypto/pqc_store';
 import {
   getDeviceByDID,
   registerDevice,
@@ -45,7 +53,105 @@ export function registerDevicesRoutes(router: CoreRouter): void {
         },
       };
     }
+    await revokeDevicePqKey(device.did);
     return { status: 204 };
+  });
+
+  // PQC Phase 1 & 2: allow an already-paired device/agent/CLI to register or
+  // rotate its X-Wing encryption key and/or ML-DSA-65 signing key without
+  // re-pairing, and fetch the Home Node's active PQ keys inside a signed response.
+  router.put('/v1/devices/self/pq-key', async (req) => {
+    const callerDID = req.callerDID ?? '';
+    if (callerDID === '') {
+      return { status: 401, body: { error: 'unauthenticated: no caller DID' } };
+    }
+    const device = getDeviceByDID(callerDID);
+    if (device === null || device.revoked) {
+      return { status: 404, body: { error: 'device not found' } };
+    }
+    const body = (req.body as Record<string, unknown> | undefined) ?? {};
+    const xwingPubB64 =
+      typeof body.xwing_public_key_b64 === 'string' ? body.xwing_public_key_b64.trim() : '';
+    const keyId =
+      typeof body.xwing_key_id === 'number' &&
+      Number.isInteger(body.xwing_key_id) &&
+      body.xwing_key_id >= 0 &&
+      body.xwing_key_id <= 0xffff
+        ? body.xwing_key_id
+        : 0;
+    const mldsa65PubB64 =
+      typeof body.mldsa65_public_key_b64 === 'string' ? body.mldsa65_public_key_b64.trim() : '';
+    const mldsa65KeyId =
+      typeof body.mldsa65_key_id === 'number' &&
+      Number.isInteger(body.mldsa65_key_id) &&
+      body.mldsa65_key_id >= 0 &&
+      body.mldsa65_key_id <= 0xffff
+        ? body.mldsa65_key_id
+        : 0;
+    if (xwingPubB64 === '' && mldsa65PubB64 === '') {
+      return {
+        status: 400,
+        body: {
+          error: 'at least one of xwing_public_key_b64 or mldsa65_public_key_b64 is required',
+        },
+      };
+    }
+    if (xwingPubB64 !== '') {
+      try {
+        decodeXWingPublicKeyB64(xwingPubB64);
+      } catch {
+        return {
+          status: 400,
+          body: {
+            error: 'xwing_public_key_b64 must be valid base64 of a 1216-byte X-Wing public key',
+          },
+        };
+      }
+    }
+    if (mldsa65PubB64 !== '') {
+      try {
+        decodeMlDsa65PublicKeyB64(mldsa65PubB64);
+      } catch {
+        return {
+          status: 400,
+          body: {
+            error:
+              'mldsa65_public_key_b64 must be valid base64 of a 1952-byte ML-DSA-65 public key',
+          },
+        };
+      }
+    }
+
+    if (xwingPubB64 !== '') {
+      await registerDevicePqKey(callerDID, xwingPubB64, keyId);
+    }
+    if (mldsa65PubB64 !== '') {
+      await registerDevicePqSigningKey(callerDID, mldsa65PubB64, mldsa65KeyId);
+    }
+    const activeNodeXWing = getActiveNodeXWingKey();
+    const activeNodeMlDsa65 = getActiveNodeMlDsa65Key();
+    return {
+      status: 200,
+      body: {
+        registered: true,
+        device_did: callerDID,
+        ...(xwingPubB64 !== '' ? { xwing_key_id: keyId } : {}),
+        ...(mldsa65PubB64 !== '' ? { mldsa65_key_id: mldsa65KeyId } : {}),
+        ...(activeNodeXWing !== null
+          ? {
+              node_xwing_public_key_b64: activeNodeXWing.publicKeyB64,
+              node_xwing_key_id: activeNodeXWing.keyId,
+              node_xwing_pub_hash: activeNodeXWing.publicKeyHashHex,
+            }
+          : {}),
+        ...(activeNodeMlDsa65 !== null
+          ? {
+              node_mldsa65_public_key_b64: activeNodeMlDsa65.publicKeyB64,
+              node_mldsa65_key_id: activeNodeMlDsa65.keyId,
+            }
+          : {}),
+      },
+    };
   });
 
   router.post('/v1/devices', async (req) => {

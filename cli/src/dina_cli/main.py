@@ -2402,15 +2402,19 @@ def _try_unpair(
         )
         path = "/v1/devices/self"
         did, ts, nonce, sig = identity.sign_request("DELETE", path, b"")
+        revoke_headers = {
+            "X-DID": did,
+            "X-Timestamp": ts,
+            "X-Nonce": nonce,
+            "X-Signature": sig,
+        }
+        pq_sig = identity.sign_request_pq("DELETE", path, ts, nonce, b"")
+        if isinstance(pq_sig, str) and pq_sig:
+            revoke_headers["X-Signature-PQ"] = pq_sig
         resp = transport.request(
             "DELETE",
             path,
-            headers={
-                "X-DID": did,
-                "X-Timestamp": ts,
-                "X-Nonce": nonce,
-                "X-Signature": sig,
-            },
+            headers=revoke_headers,
             body=None,
         )
         if resp.status in (200, 204, 404):
@@ -2576,11 +2580,25 @@ def _pair_with_key(
                 transport_mode,
                 identity=identity,
             )
+            from .pqc import (
+                decode_mldsa65_public_key_b64,
+                decode_xwing_public_key_b64,
+                load_or_generate_cli_mldsa65_keypair,
+                load_or_generate_cli_xwing_keypair,
+                xwing_public_key_hash_hex,
+            )
+
+            cli_xwing = load_or_generate_cli_xwing_keypair(identity._dir)
+            cli_mldsa65 = load_or_generate_cli_mldsa65_keypair(identity._dir)
             body_dict = {
                 "code": pairing_code,
                 "device_name": device_name,
                 "public_key_multibase": identity.public_key_multibase(),
                 "role": role,
+                "xwing_public_key_b64": cli_xwing.public_key_b64,
+                "xwing_key_id": cli_xwing.key_id,
+                "mldsa65_public_key_b64": cli_mldsa65.public_key_b64,
+                "mldsa65_key_id": cli_mldsa65.key_id,
             }
             resp = transport.request(
                 "POST",
@@ -2612,10 +2630,39 @@ def _pair_with_key(
             node_did = data.get("node_did", "")
             if node_did:
                 click.echo(f"  Dina: {node_did}")
-            # Save device_id so we can unpair later
+            # Save device_id and pinned Home Node X-Wing key (if returned by Core).
+            saved = _load_saved()
+            changed = False
             if device_id:
-                saved = _load_saved()
                 saved["device_id"] = device_id
+                changed = True
+            node_xwing_b64 = data.get("node_xwing_public_key_b64")
+            if isinstance(node_xwing_b64, str) and node_xwing_b64.strip():
+                try:
+                    pk_bytes = decode_xwing_public_key_b64(node_xwing_b64)
+                    expected_hash = saved.get("homenode_xwing_pub_hash")
+                    if expected_hash and xwing_public_key_hash_hex(pk_bytes) != expected_hash:
+                        click.echo(
+                            "  ERROR: Home Node X-Wing key hash does not match setup code pin!",
+                            err=True,
+                        )
+                        return
+                    saved["homenode_xwing_pub"] = node_xwing_b64.strip()
+                    saved["homenode_xwing_key_id"] = int(data.get("node_xwing_key_id", 0))
+                    saved["homenode_pq_pinned"] = True
+                    changed = True
+                except Exception:
+                    pass
+            node_mldsa65_b64 = data.get("node_mldsa65_public_key_b64")
+            if isinstance(node_mldsa65_b64, str) and node_mldsa65_b64.strip():
+                try:
+                    decode_mldsa65_public_key_b64(node_mldsa65_b64)
+                    saved["homenode_mldsa65_pub"] = node_mldsa65_b64.strip()
+                    saved["homenode_mldsa65_key_id"] = int(data.get("node_mldsa65_key_id", 0))
+                    changed = True
+                except Exception:
+                    pass
+            if changed:
                 save_config(saved)
             return  # success
         except TransportError as exc:

@@ -20,6 +20,14 @@ export interface AgentSetupPayload {
    * fall back to DID resolution.
    */
   nodeSigningPubHex?: string;
+  /**
+   * SHA-256 hex digest (64 lowercase hex chars) of the Home Node's active
+   * 1,216-byte X-Wing (`DPQ2`) public key. Keeps QR codes compact while
+   * allowing the joining CLI/device to cryptographically pin the full key
+   * fetched from the node's PDS record or signed pairing response
+   * (`docs/PQC_ARCHITECTURE.md` §4.4, Q2). Additive; ignored by older CLIs.
+   */
+  nodeXWingPubHashHex?: string;
 }
 
 export const SETUP_CODE_PREFIX = 'dina1:';
@@ -71,6 +79,9 @@ export function buildAgentSetupCode(payload: AgentSetupPayload): string {
     device_name: deviceName,
     code,
     ...(payload.nodeSigningPubHex === undefined ? {} : { node_pub: payload.nodeSigningPubHex }),
+    ...(payload.nodeXWingPubHashHex === undefined
+      ? {}
+      : { node_pq_hash: payload.nodeXWingPubHashHex }),
   });
   return SETUP_CODE_PREFIX + b64urlEncode(new TextEncoder().encode(json));
 }
@@ -91,6 +102,7 @@ export interface ParsedSetupCode {
   deviceName: string;
   transport: 'msgbox' | 'direct' | 'auto';
   nodeSigningPubHex: string | null;
+  nodeXWingPubHashHex: string | null;
 }
 
 /** The TS mirror of the CLI's `parse_setup_code` — same refusals. */
@@ -120,6 +132,7 @@ export function parseAgentSetupCode(raw: string): ParsedSetupCode {
   const transport =
     transportRaw === 'direct' || transportRaw === 'auto' ? transportRaw : ('msgbox' as const);
   const nodePub = typeof payload.node_pub === 'string' ? payload.node_pub : '';
+  const nodePqHash = typeof payload.node_pq_hash === 'string' ? payload.node_pq_hash : '';
   return {
     msgboxUrl,
     homenodeDid,
@@ -127,5 +140,6 @@ export function parseAgentSetupCode(raw: string): ParsedSetupCode {
     deviceName: typeof payload.device_name === 'string' ? payload.device_name.trim() : '',
     transport,
     nodeSigningPubHex: /^[0-9a-f]{64}$/.test(nodePub) ? nodePub : null,
+    nodeXWingPubHashHex: /^[0-9a-f]{64}$/.test(nodePqHash) ? nodePqHash : null,
   };
 }

@@ -382,6 +382,32 @@ Verification:
 See [`features/sealed-box.md`](./features/sealed-box.md) for the
 field-by-field walkthrough.
 
+### 11.1 Post-quantum hybrid sealed-box (`DPQ2`, L2 + L3 requirement, additive in v0.3.0)
+
+To eliminate Harvest-Now-Decrypt-Later (HNDL) against classical X25519,
+v0.3.0 adds `DPQ2`: a self-describing hybrid sealed-box combining
+**X-Wing** (`X25519 + ML-KEM-768`, CFRG draft / NIST FIPS 203) with
+`HKDF-SHA256` and `AES-256-GCM`.
+
+Wire layout (`N + 1144` bytes):
+
+```
+DPQ2 = "DPQ2" (4) || 0x01 (1) || 0x00 (1) || key_id (2, uint16be)
+       || enc (1120: ct_MLKEM768[1088] || ct_X25519[32])
+       || AES-256-GCM(key, nonce, plaintext, aad) (N + 16)
+```
+
+where `kdf_salt = SHA-256(enc || recipient_pk)`, `okm = HKDF-SHA256(ss, kdf_salt, "dina:seal:v2:xwing-aes256gcm", 44)` (`key = okm[0..32]`, `nonce = okm[32..44]`), and `aad = header(8) || enc(1120) || SHA-256(recipient_pk)(32)`.
+
+Home Nodes publish their active X-Wing key at `at://<did>/com.dinakernel.crypto.encryptionKey/self` signed by `#dina_signing`. Once a verified PQ key is seen for a peer or paired device, nodes MUST pin PQ and reject classical v1 downgrades.
+
+Verification:
+
+- `conformance/vectors/pqc_sealed_box_v2_kdf_aad.json` — L2 seed derivation, X-Wing combiner, KDF, AAD, and AES-256-GCM.
+- `conformance/vectors/pqc_xwing_sealed_box.json` — L3 full X-Wing `DPQ2` decrypt + tamper-fail round-trip.
+
+See [`features/pqc-sealed-box.md`](./features/pqc-sealed-box.md) and `docs/PQC_ARCHITECTURE.md`.
+
 ## 12. Cross-runtime round-trip (L3 + L4 requirement)
 
 L3 round-trip test (external implementers SHOULD reproduce):
@@ -426,6 +452,11 @@ MUST pass its L1–L3 subset against those vectors; L4 vectors
 describe the network-level exchange but require a live loopback.
 
 ## 15. Changelog to this document
+
+- **2026-12-13 (Phase 2)** — **Hybrid ML-DSA-65 signatures (FIPS 204, additive in v0.3.0).**
+  Adds optional `D2DPayload.s_pq` / `sig_key_id` (context `dina:d2d:sig:v2` over `SHA-256(canonicalJson) || SHA-256(ciphertext)`), optional HTTP auth header `X-Signature-PQ` (base64url ML-DSA-65, context `dina:http:auth:v2` over canonical request string), sealed backup v3 (context `dina:backup:copy:v2`), and the signed ATProto singleton record `com.dinakernel.crypto.signingKey` (`rkey = "self"`). Frozen L3 vector `pqc_mldsa65_hybrid_sig.json` added. ADDITIVE: classical Ed25519 paths remain unchanged for legacy peers; once a peer/device presents a verified ML-DSA-65 key, hybrid verification is pinned and missing/invalid PQ signatures fail closed.
+- **2026-12-13** — **`DPQ2` post-quantum hybrid sealed-box + protocol minor bump (0.2.0 → 0.3.0, additive).**
+  §11.1 defines `DPQ2` (`X-Wing = X25519 + ML-KEM-768`, `HKDF-SHA256`, `AES-256-GCM`, 1,144-byte overhead), optional `D2DPayload.v?: 1 | 2`, and the signed ATProto singleton record `com.dinakernel.crypto.encryptionKey` (`rkey = "self"`). Frozen vectors `pqc_sealed_box_v2_kdf_aad.json` (L2) and `pqc_xwing_sealed_box.json` (L3) added. ADDITIVE: v1 NaCl sealed boxes and all 12 prior frozen vectors are byte-identical and continue to coexist during migration. See `docs/PQC_ARCHITECTURE.md` and `features/pqc-sealed-box.md`.
 
 - **2026-10-16** — **`commitment.consent` (additive).** One owner tells the
   other whether they agree to a summary of the promises kept between them

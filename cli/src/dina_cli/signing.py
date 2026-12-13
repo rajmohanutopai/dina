@@ -47,6 +47,7 @@ class CLIIdentity:
         self._priv_path = self._dir / "ed25519_private.pem"
         self._pub_path = self._dir / "ed25519_public.pem"
         self._private_key: Ed25519PrivateKey | None = None
+        self._mldsa65_keypair = None
 
     @property
     def exists(self) -> bool:
@@ -268,3 +269,38 @@ class CLIIdentity:
         payload = f"{method}\n{path}\n{query}\n{timestamp}\n{nonce}\n{body_hash}"
         signature = self._private_key.sign(payload.encode("utf-8"))
         return self.did(), timestamp, nonce, signature.hex()
+
+    def sign_request_pq(
+        self,
+        method: str,
+        path: str,
+        timestamp: str,
+        nonce: str,
+        body: bytes | None = None,
+        query: str = "",
+    ) -> str | None:
+        """Sign the canonical HTTP request payload with ML-DSA-65 (if provisioned).
+
+        Returns a base64url-nopad encoded 3,309-byte ML-DSA-65 signature suitable
+        for the `X-Signature-PQ` header, or `None` if this identity directory does
+        not yet have an `mldsa65_seed.bin` key.
+        """
+        from .pqc import (
+            PQC_HTTP_AUTH_CONTEXT,
+            load_cli_mldsa65_keypair_if_present,
+            sign_mldsa65,
+        )
+
+        if self._mldsa65_keypair is None:
+            self._mldsa65_keypair = load_cli_mldsa65_keypair_if_present(self._dir)
+        if self._mldsa65_keypair is None:
+            return None
+
+        body_hash = hashlib.sha256(body).hexdigest() if body else _EMPTY_BODY_HASH
+        payload = f"{method}\n{path}\n{query}\n{timestamp}\n{nonce}\n{body_hash}"
+        sig = sign_mldsa65(
+            payload.encode("utf-8"),
+            self._mldsa65_keypair.secret_key,
+            PQC_HTTP_AUTH_CONTEXT,
+        )
+        return base64.urlsafe_b64encode(sig).decode("ascii").rstrip("=")

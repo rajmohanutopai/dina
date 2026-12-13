@@ -29,6 +29,20 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
+from .pqc import (
+    PQC_ENCRYPTION_KEY_COLLECTION,
+    PQC_ENCRYPTION_KEY_RKEY,
+    PqcDowngradeError,
+    PqcError,
+    XWingKeypair,
+    decode_xwing_public_key_b64,
+    is_dpq2_envelope,
+    load_or_generate_cli_xwing_keypair,
+    seal_decrypt_v2,
+    seal_encrypt_v2,
+    verify_pqc_encryption_key_record,
+    xwing_public_key_hash_hex,
+)
 from .signing import CLIIdentity
 
 
@@ -223,6 +237,88 @@ def _resolve_homenode_x25519_pub(homenode_did: str, plc_url: str = "https://plc.
     return None
 
 
+def _resolve_homenode_xwing_key(
+    homenode_did: str,
+    plc_url: str = "https://plc.directory",
+    expected_pub_hash: str | None = None,
+) -> tuple[bytes, int] | None:
+    """Resolve and verify the Home Node's X-Wing (`DPQ2`) public key from its PDS.
+
+    1. Fetch the `did:plc` doc to extract `#dina_signing` (Ed25519 pubkey) and `#atproto_pds`.
+    2. Fetch `com.dinakernel.crypto.encryptionKey` (`rkey=self`) from `#atproto_pds`.
+    3. Verify `dina_sig` against `#dina_signing`.
+    4. If `expected_pub_hash` was pinned (from `dina1:` setup code `node_pq_hash`),
+       verify `SHA-256(pk) == expected_pub_hash` (fail closed on mismatch!).
+
+    Returns `(public_key_bytes, key_id)` or `None` if the node publishes no PQ key yet.
+    Raises `TransportError` if `expected_pub_hash` is set and does not match.
+    """
+    if not homenode_did.startswith("did:plc:"):
+        return None
+    try:
+        import base58
+
+        plc_resp = httpx.get(f"{plc_url.rstrip('/')}/{homenode_did}", timeout=10)
+        if plc_resp.status_code != 200:
+            return None
+        doc = plc_resp.json()
+
+        ed25519_pub: bytes | None = None
+        for vm in doc.get("verificationMethod", []):
+            vm_id = vm.get("id", "")
+            fragment = vm_id.rsplit("#", 1)[-1] if "#" in vm_id else vm_id
+            if fragment in ("dina_signing", "dina-signing", "key-1"):
+                multibase = vm.get("publicKeyMultibase", "")
+                if not multibase.startswith("z"):
+                    continue
+                raw = base58.b58decode(multibase[1:])
+                if len(raw) == 34 and raw[0] == 0xED and raw[1] == 0x01:
+                    ed25519_pub = bytes(raw[2:])
+                    break
+        if ed25519_pub is None:
+            return None
+
+        pds_url: str | None = None
+        for svc in doc.get("service", []):
+            svc_id = svc.get("id", "")
+            if (
+                svc_id == "#atproto_pds"
+                or svc_id.endswith("#atproto_pds")
+                or svc.get("type") == "AtprotoPersonalDataServer"
+            ):
+                ep = svc.get("serviceEndpoint", "")
+                if isinstance(ep, str) and ep.strip():
+                    pds_url = ep.strip().rstrip("/")
+                    break
+        if pds_url is None:
+            return None
+
+        rec_resp = httpx.get(
+            f"{pds_url}/xrpc/com.atproto.repo.getRecord",
+            params={
+                "repo": homenode_did,
+                "collection": PQC_ENCRYPTION_KEY_COLLECTION,
+                "rkey": PQC_ENCRYPTION_KEY_RKEY,
+            },
+            timeout=10,
+        )
+        if rec_resp.status_code != 200:
+            return None
+        value = rec_resp.json().get("value")
+        pk_bytes, key_id = verify_pqc_encryption_key_record(homenode_did, value, ed25519_pub)
+        if expected_pub_hash is not None:
+            actual_hash = xwing_public_key_hash_hex(pk_bytes)
+            if actual_hash != expected_pub_hash.lower():
+                raise TransportError(
+                    "Home Node X-Wing public key hash mismatch against setup code pin"
+                )
+        return pk_bytes, key_id
+    except TransportError:
+        raise
+    except Exception:
+        return None
+
+
 def _derive_cli_x25519_keys(identity: CLIIdentity) -> tuple[bytes, bytes]:
     """Derive X25519 keypair from CLI's Ed25519 signing key.
 
@@ -290,6 +386,12 @@ class MsgBoxTransport:
         identity: CLIIdentity | None = None,
         homenode_x25519_pub: bytes | None = None,
         timeout: float = 30.0,
+        *,
+        homenode_xwing_pub: bytes | None = None,
+        homenode_xwing_key_id: int = 0,
+        homenode_xwing_pub_hash: str | None = None,
+        pq_pinned: bool = False,
+        cli_xwing: XWingKeypair | None = None,
     ) -> None:
         self._msgbox_url = msgbox_url
         self._homenode_did = homenode_did
@@ -297,6 +399,18 @@ class MsgBoxTransport:
         self._identity.ensure_loaded()
         self._timeout = timeout
         self._pending: dict[str, dict] = {}  # request_id → response envelope
+        self._pq_pinned = pq_pinned
+        self._homenode_xwing_pub: bytes | None = homenode_xwing_pub
+        self._homenode_xwing_key_id: int = homenode_xwing_key_id
+        self._cli_xwing: XWingKeypair | None = cli_xwing
+
+        if self._cli_xwing is None:
+            try:
+                self._cli_xwing = load_or_generate_cli_xwing_keypair(self._identity._dir)
+            except Exception as e:
+                import logging
+                logging.warning("MsgBoxTransport: CLI X-Wing key init failed: %s", e)
+                self._cli_xwing = None
 
         # MT-24-I1 reliability fixes — the agent-daemon's main loop and
         # reconciler thread share one `MsgBoxTransport` instance and call
@@ -323,16 +437,24 @@ class MsgBoxTransport:
         # typical relay heartbeat windows.
         self._max_backoff_seconds = 30.0
 
-        # Home Node's X25519 public key for NaCl sealed-box encryption.
+        # Home Node's X25519 public key (legacy v1) and X-Wing key (DPQ2 v2).
         if homenode_x25519_pub is not None:
             self._homenode_x25519_pub = homenode_x25519_pub
         else:
             # Resolve from PLC document.
             self._homenode_x25519_pub = _resolve_homenode_x25519_pub(homenode_did)
-            if self._homenode_x25519_pub is None:
+            if self._homenode_xwing_pub is None:
+                resolved_pq = _resolve_homenode_xwing_key(
+                    homenode_did,
+                    expected_pub_hash=homenode_xwing_pub_hash,
+                )
+                if resolved_pq is not None:
+                    self._homenode_xwing_pub, self._homenode_xwing_key_id = resolved_pq
+                    self._pq_pinned = True
+            if self._homenode_x25519_pub is None and self._homenode_xwing_pub is None:
                 import logging
                 logging.warning(
-                    "MsgBoxTransport: failed to resolve Home Node X25519 key from PLC doc for %s. "
+                    "MsgBoxTransport: failed to resolve Home Node encryption key for %s. "
                     "Requests will be REJECTED (no plaintext fallback).", homenode_did
                 )
 
@@ -439,6 +561,13 @@ class MsgBoxTransport:
                     "X-Nonce": nonce,
                     "X-Signature": sig,
                 }
+                pq_sig = self._identity.sign_request_pq(
+                    method, path, ts, nonce, body_bytes, query=query,
+                )
+                if isinstance(pq_sig, str) and pq_sig:
+                    inner_headers["X-Signature-PQ"] = pq_sig
+                else:
+                    inner_headers.pop("X-Signature-PQ", None)
             inner = json.dumps({
                 "method": method,
                 "path": f"{path}?{query}" if query else path,
@@ -750,8 +879,22 @@ class MsgBoxTransport:
         if drained > 0:
             _trace(rid, "drained", count=drained, pending_total=len(self._pending))
 
+    @property
+    def cli_xwing_keypair(self) -> XWingKeypair | None:
+        return self._cli_xwing
+
     def _encrypt(self, plaintext: bytes) -> bytes:
-        """Encrypt with Home Node's X25519 public key (NaCl sealed-box)."""
+        """Encrypt with Home Node's X-Wing key (DPQ2) if available, else v1 NaCl."""
+        if self._homenode_xwing_pub is not None:
+            return seal_encrypt_v2(
+                plaintext,
+                self._homenode_xwing_pub,
+                key_id=self._homenode_xwing_key_id,
+            )
+        if self._pq_pinned:
+            raise TransportError(
+                "PQ downgrade rejected: Home Node is PQ-pinned but its X-Wing public key is unavailable"
+            )
         if self._homenode_x25519_pub is None:
             raise TransportError(
                 "Cannot send request: Home Node X25519 public key not available. "
@@ -770,17 +913,37 @@ class MsgBoxTransport:
 
         inner_json = None
         if is_encrypted:
-            # Encrypted response — must decrypt. No plaintext fallback.
-            if not self._cli_x25519_priv:
-                raise TransportError("Received encrypted response but CLI X25519 key is unavailable")
+            # Encrypted response — auto-detect DPQ2 vs legacy v1 NaCl, with
+            # anti-downgrade enforcement when PQ-pinned (PQC-I6).
             try:
                 ct_bytes = base64.b64decode(ciphertext_raw)
-                priv_key = nacl.public.PrivateKey(self._cli_x25519_priv)
-                unseal_box = nacl.public.SealedBox(priv_key)
-                plaintext = unseal_box.decrypt(ct_bytes)
-                inner_json = json.loads(plaintext)
             except Exception as e:
-                raise TransportError(f"Response decryption failed: {e}") from e
+                raise TransportError(f"Response base64 decode failed: {e}") from e
+
+            if is_dpq2_envelope(ct_bytes):
+                if self._cli_xwing is None:
+                    raise TransportError("Received DPQ2 response but CLI X-Wing key is unavailable")
+                try:
+                    plaintext = seal_decrypt_v2(ct_bytes, self._cli_xwing)
+                    inner_json = json.loads(plaintext)
+                except (PqcError, Exception) as e:
+                    raise TransportError(f"DPQ2 response decryption failed: {e}") from e
+            else:
+                if self._pq_pinned:
+                    raise TransportError(
+                        str(PqcDowngradeError(
+                            "PQ downgrade rejected: received classical v1 response from PQ-pinned Home Node"
+                        ))
+                    )
+                if not self._cli_x25519_priv:
+                    raise TransportError("Received encrypted response but CLI X25519 key is unavailable")
+                try:
+                    priv_key = nacl.public.PrivateKey(self._cli_x25519_priv)
+                    unseal_box = nacl.public.SealedBox(priv_key)
+                    plaintext = unseal_box.decrypt(ct_bytes)
+                    inner_json = json.loads(plaintext)
+                except Exception as e:
+                    raise TransportError(f"Response decryption failed: {e}") from e
         else:
             # Plaintext JSON response. Core only ever sends plaintext for
             # ERROR responses (best-effort encryption, no user data — see
@@ -820,6 +983,10 @@ def select_transport(
     homenode_did: str | None,
     timeout: float = 30.0,
     identity: CLIIdentity | None = None,
+    *,
+    homenode_xwing_pub_b64: str | None = None,
+    homenode_xwing_key_id: int = 0,
+    pq_pinned: bool = False,
 ) -> Transport:
     """Select transport based on mode.
 
@@ -837,6 +1004,13 @@ def select_transport(
     Raises:
         TransportError: If the selected transport cannot be created.
     """
+    homenode_xwing_pub: bytes | None = None
+    if homenode_xwing_pub_b64:
+        try:
+            homenode_xwing_pub = decode_xwing_public_key_b64(homenode_xwing_pub_b64)
+        except PqcError as exc:
+            raise TransportError(f"Invalid cached Home Node X-Wing public key: {exc}") from exc
+
     if mode == "direct":
         if not core_url:
             raise TransportError("transport=direct requires core_url")
@@ -845,7 +1019,15 @@ def select_transport(
     if mode == "msgbox":
         if not msgbox_url or not homenode_did:
             raise TransportError("transport=msgbox requires msgbox_url and homenode_did")
-        return MsgBoxTransport(msgbox_url, homenode_did, identity=identity, timeout=timeout)
+        return MsgBoxTransport(
+            msgbox_url,
+            homenode_did,
+            identity=identity,
+            timeout=timeout,
+            homenode_xwing_pub=homenode_xwing_pub,
+            homenode_xwing_key_id=homenode_xwing_key_id,
+            pq_pinned=pq_pinned,
+        )
 
     if mode == "auto":
         # Try direct first.
@@ -859,7 +1041,15 @@ def select_transport(
 
         # Fall back to msgbox.
         if msgbox_url and homenode_did:
-            return MsgBoxTransport(msgbox_url, homenode_did, identity=identity, timeout=timeout)
+            return MsgBoxTransport(
+                msgbox_url,
+                homenode_did,
+                identity=identity,
+                timeout=timeout,
+                homenode_xwing_pub=homenode_xwing_pub,
+                homenode_xwing_key_id=homenode_xwing_key_id,
+                pq_pinned=pq_pinned,
+            )
 
         raise TransportError("Home Node unreachable")
 

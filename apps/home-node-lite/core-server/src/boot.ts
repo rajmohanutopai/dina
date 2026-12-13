@@ -156,6 +156,11 @@ import {
   WorkflowService,
   type CoreRouter,
   recoverOwnerApprovals,
+  buildSignedPqcEncryptionKeyRecord,
+  buildSignedPqcSigningKeyRecord,
+  getActiveNodeMlDsa65Key,
+  getActiveNodeXWingKey,
+  initNodePqcFromMasterSeed,
 } from '@dina/core';
 import { kvGet, kvSet } from '@dina/core/kv';
 import { DIDResolver } from '@dina/core/runtime';
@@ -182,6 +187,12 @@ import {
   createNodePolicySocket,
   makeNodeWebSocketFactory,
 } from '@dina/net-node';
+import {
+  PQC_ENCRYPTION_KEY_COLLECTION,
+  PQC_ENCRYPTION_KEY_RKEY,
+  PQC_SIGNING_KEY_COLLECTION,
+  PQC_SIGNING_KEY_RKEY,
+} from '@dina/protocol';
 
 import { createAgentFacades } from './agent/facades';
 import { makeHttpAskHandler } from './agent/http_ask_handler';
@@ -604,6 +615,7 @@ export async function bootServer(options: BootServerOptions = {}): Promise<Boote
       const didKey = deriveDIDKey(rootPub);
       setNodeDID(didKey);
       setNodeSigningPublicKey(rootPub);
+      await initNodePqcFromMasterSeed(identity.seed);
       logger.info({ nodeDid: didKey }, 'node identity: using local did:key (no PDS)');
     }
   }
@@ -644,6 +656,7 @@ export async function bootServer(options: BootServerOptions = {}): Promise<Boote
         // a PDS-provisioned did:plc, that's our canonical identity.
         setNodeDID(pdsIdentity.did);
         setNodeSigningPublicKey(deriveIdentity({ masterSeed: identity.seed }).root.publicKey);
+        await initNodePqcFromMasterSeed(identity.seed);
       } catch (err) {
         // FAIL CLOSED — never fall back to a did:key identity. When the
         // operator opted into provisioning (`DINA_PDS_PROVISION=1` +
@@ -978,6 +991,69 @@ export async function bootServer(options: BootServerOptions = {}): Promise<Boote
           logger,
           onListingsChanged: () => void writer.nudge(),
         });
+        // PQC Phase 1 & 2, once the publisher above is wired (pds() needs it):
+        // publish the node's signed X-Wing encryption key and
+        // ML-DSA-65 signing key to its PDS so peers and CLIs can upgrade to
+        // DPQ2 + hybrid ML-DSA-65 without an AppView deployment dependency.
+        // Best-effort: a transient PDS hiccup logs a warning and never blocks boot.
+        if (identity !== undefined && 'seed' in identity) {
+          const signingKey = deriveIdentity({ masterSeed: identity.seed }).root;
+          const activeXWing = getActiveNodeXWingKey();
+          if (activeXWing !== null) {
+            const pqcRecord = buildSignedPqcEncryptionKeyRecord(
+              pdsIdentity.did,
+              activeXWing,
+              signingKey.privateKey,
+            );
+            void pds()
+              .putRecord(
+                PQC_ENCRYPTION_KEY_COLLECTION,
+                PQC_ENCRYPTION_KEY_RKEY,
+                pqcRecord as unknown as Record<string, unknown>,
+              )
+              .then(() => {
+                logger.info(
+                  { keyId: activeXWing.keyId, pubHash: activeXWing.publicKeyHashHex.slice(0, 12) },
+                  'PQC encryption key published to PDS',
+                );
+              })
+              .catch((err) => {
+                logger.warn(
+                  { error: err instanceof Error ? err.message : String(err) },
+                  'PQC encryption key PDS publish failed (will retry on next boot)',
+                );
+              });
+          }
+          const activeMlDsa65 = getActiveNodeMlDsa65Key();
+          if (activeMlDsa65 !== null) {
+            const pqSigRecord = buildSignedPqcSigningKeyRecord(
+              pdsIdentity.did,
+              activeMlDsa65,
+              signingKey.privateKey,
+            );
+            void pds()
+              .putRecord(
+                PQC_SIGNING_KEY_COLLECTION,
+                PQC_SIGNING_KEY_RKEY,
+                pqSigRecord as unknown as Record<string, unknown>,
+              )
+              .then(() => {
+                logger.info(
+                  {
+                    keyId: activeMlDsa65.keyId,
+                    pubHash: activeMlDsa65.publicKeyHashHex.slice(0, 12),
+                  },
+                  'PQC ML-DSA-65 signing key published to PDS',
+                );
+              })
+              .catch((err) => {
+                logger.warn(
+                  { error: err instanceof Error ? err.message : String(err) },
+                  'PQC ML-DSA-65 signing key PDS publish failed (will retry on next boot)',
+                );
+              });
+          }
+        }
         stopPresenceAuthHook = onMsgBoxAuthenticated(() => void writer.onInboundUp());
         // Hourly check, up to 1 h of random delay on top of the 22 h age.
         presenceTimer = setInterval(

@@ -598,6 +598,15 @@ const AUTHZ_RULES: {
     allowed: new Set(['device', 'agent', 'plugin']),
   },
 
+  // A paired client may register or rotate its own X-Wing (`DPQ2`) encryption
+  // public key and receive the Home Node's active X-Wing key (PQC Phase 1).
+  {
+    prefix: '/v1/devices/self/pq-key',
+    method: 'PUT',
+    exact: true,
+    allowed: new Set(['device', 'agent', 'plugin', 'staff']),
+  },
+
   // Devices — Admin only
   { prefix: '/v1/devices', allowed: new Set(['admin']) },
 

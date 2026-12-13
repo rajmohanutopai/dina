@@ -13,10 +13,27 @@ import { randomBytes } from '@noble/ciphers/utils.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 
+import { PQC_HTTP_AUTH_CONTEXT } from '@dina/protocol';
+
 import { appendAudit } from '../audit/service';
 import { isDevice } from '../auth/caller_type';
 import { sign, verify, getPublicKey } from '../crypto/ed25519';
-import { sealEncrypt, sealDecryptWithScheme } from '../crypto/nacl';
+import { sealEncrypt } from '../crypto/nacl';
+import {
+  PqcDowngradeError,
+  decodeMlDsa65SignatureB64,
+  sealDecryptAuto,
+  sealEncryptV2,
+  verifyMlDsa65,
+  type SealedScheme,
+} from '../crypto/pqc';
+import {
+  getDevicePqKey,
+  getDevicePqSigningKey,
+  getNodeXWingKeyById,
+  hasNodeXWingKeyring,
+  isDevicePqPinned,
+} from '../crypto/pqc_store';
 import { receiveD2D, type ReceivePipelineResult } from '../d2d/receive_pipeline';
 import { extractPublicKey } from '../identity/did';
 import { verifyPairingIdentityBinding } from '../pairing/ceremony';
@@ -347,36 +364,55 @@ export async function handleInboundRPC(env: MsgBoxEnvelope): Promise<void> {
   const controller = new AbortController();
   inFlightRequests.set(inFlightKey(env.from_did, env.id), controller);
   // Once the request decrypts, every response (including auth failures) must
-  // use the sender's sealed-box nonce scheme. dina-cli uses libsodium/BLAKE2b;
-  // replying with the SHA-512 default makes a valid error response undecryptable.
-  let nonceScheme: 'sha512' | 'blake2b' = 'sha512';
+  // use the sender's sealed-box scheme. PQ-capable clients use `v2-xwing`
+  // (`DPQ2`); legacy dina-cli uses `v1-blake2b`; Go/mobile legacy uses `v1-sha512`.
+  let replyScheme: SealedScheme = 'v1-sha512';
 
   try {
     if (!env.ciphertext) {
-      await sendRPCError(env, myDID, privateKey, 400, 'No ciphertext');
+      await sendRPCError(env, myDID, privateKey, 400, 'No ciphertext', replyScheme);
       return;
     }
 
     console.log(`[RPC] recv id=${env.id.slice(0, 8)}`);
-    // 1. Decrypt before any routing decision — the inner path tells
-    //    us whether this is a pair-ceremony request or a normal
-    //    signed call. Remember the sender's nonce scheme so the
-    //    response is encrypted in the same format (SHA-512 for Go /
-    //    mobile-sent envelopes, BLAKE2b for dina-cli libsodium
-    //    sealed-box).
+    // 1. Decrypt before any routing decision — auto-detect DPQ2 vs v1 NaCl
+    //    and enforce anti-downgrade (PQC-I6) if this device is PQ-pinned.
     const ctBytes = base64ToBytes(env.ciphertext);
     const myPub = getPublicKey(privateKey);
+    const devicePinned = isDevicePqPinned(env.from_did);
     let plaintext: Uint8Array;
     try {
-      const decoded = sealDecryptWithScheme(ctBytes, myPub, privateKey);
+      const decoded = sealDecryptAuto(ctBytes, {
+        recipientEd25519Pub: myPub,
+        recipientEd25519Priv: privateKey,
+        xwingKeys: hasNodeXWingKeyring() ? getNodeXWingKeyById : null,
+        pqPinned: devicePinned,
+      });
       plaintext = decoded.plaintext;
-      nonceScheme = decoded.scheme;
+      replyScheme = decoded.scheme;
     } catch (decErr) {
+      if (decErr instanceof PqcDowngradeError) {
+        appendAudit(
+          env.from_did,
+          'pq_downgrade_rejected',
+          myDID,
+          `id=${env.id} direction=inbound_rpc`,
+        );
+        await sendRPCError(
+          env,
+          myDID,
+          privateKey,
+          403,
+          'PQ downgrade rejected: DPQ2 encryption required',
+          'v2-xwing',
+        );
+        return;
+      }
       console.error(`[RPC] decrypt FAILED: ${(decErr as Error).message}`);
       throw decErr;
     }
 
-    console.log(`[RPC] decrypted ${plaintext.length} bytes (nonce=${nonceScheme})`);
+    console.log(`[RPC] decrypted ${plaintext.length} bytes (scheme=${replyScheme})`);
     const inner = JSON.parse(new TextDecoder().decode(plaintext));
 
     if (
@@ -385,13 +421,13 @@ export async function handleInboundRPC(env: MsgBoxEnvelope): Promise<void> {
       typeof inner.path !== 'string' ||
       !inner.headers
     ) {
-      await sendRPCError(env, myDID, privateKey, 400, 'Malformed RPC inner payload', nonceScheme);
+      await sendRPCError(env, myDID, privateKey, 400, 'Malformed RPC inner payload', replyScheme);
       return;
     }
 
     const requestTarget = splitRequestTarget(inner.path);
     if (requestTarget === null) {
-      await sendRPCError(env, myDID, privateKey, 400, 'Malformed RPC request target', nonceScheme);
+      await sendRPCError(env, myDID, privateKey, 400, 'Malformed RPC request target', replyScheme);
       return;
     }
     const isPairPath = inner.method.toUpperCase() === 'POST' && PAIR_PATHS.has(requestTarget.path);
@@ -421,7 +457,7 @@ export async function handleInboundRPC(env: MsgBoxEnvelope): Promise<void> {
           privateKey,
           403,
           'Pair identity binding failed',
-          nonceScheme,
+          replyScheme,
         );
         return;
       }
@@ -434,7 +470,7 @@ export async function handleInboundRPC(env: MsgBoxEnvelope): Promise<void> {
           privateKey,
           403,
           'Pair identity binding failed',
-          nonceScheme,
+          replyScheme,
         );
         return;
       }
@@ -457,7 +493,7 @@ export async function handleInboundRPC(env: MsgBoxEnvelope): Promise<void> {
           const sigBytes = hexToBytes(inner.headers['X-Signature']);
           if (!verify(cliPub, new TextEncoder().encode(canonical), sigBytes)) {
             appendAudit(env.from_did, 'pair_sig_invalid', myDID, `id=${env.id}`);
-            await sendRPCError(env, myDID, privateKey, 401, 'Invalid pair signature', nonceScheme);
+            await sendRPCError(env, myDID, privateKey, 401, 'Invalid pair signature', replyScheme);
             return;
           }
         } catch {
@@ -470,7 +506,7 @@ export async function handleInboundRPC(env: MsgBoxEnvelope): Promise<void> {
             privateKey,
             401,
             'Pair signature check failed',
-            nonceScheme,
+            replyScheme,
           );
           return;
         }
@@ -482,14 +518,14 @@ export async function handleInboundRPC(env: MsgBoxEnvelope): Promise<void> {
       // Signed-RPC path: requires prior pairing + full auth.
       if (!isDevice(env.from_did)) {
         appendAudit(env.from_did, 'rpc_unregistered_device', myDID, `id=${env.id}`);
-        await sendRPCError(env, myDID, privateKey, 403, 'Device not registered', nonceScheme);
+        await sendRPCError(env, myDID, privateKey, 403, 'Device not registered', replyScheme);
         return;
       }
 
       // Identity binding: envelope from_did must match inner X-DID.
       if (env.from_did !== inner.headers?.['X-DID']) {
         appendAudit(env.from_did, 'rpc_identity_mismatch', myDID, `id=${env.id}`);
-        await sendRPCError(env, myDID, privateKey, 403, 'Identity binding failed', nonceScheme);
+        await sendRPCError(env, myDID, privateKey, 403, 'Identity binding failed', replyScheme);
         return;
       }
 
@@ -501,8 +537,42 @@ export async function handleInboundRPC(env: MsgBoxEnvelope): Promise<void> {
 
       if (!verify(cliPub, new TextEncoder().encode(canonical), sigBytes)) {
         appendAudit(env.from_did, 'rpc_sig_invalid', myDID, `id=${env.id}`);
-        await sendRPCError(env, myDID, privateKey, 401, 'Invalid signature', nonceScheme);
+        await sendRPCError(env, myDID, privateKey, 401, 'Invalid signature', replyScheme);
         return;
+      }
+
+      // PQC Phase 2: if this device has a pinned ML-DSA-65 signing key,
+      // require and verify X-Signature-PQ over the same canonical payload
+      // (fail-closed anti-downgrade).
+      const pinnedPqSig = getDevicePqSigningKey(env.from_did);
+      if (pinnedPqSig !== null) {
+        const pqSigB64 = inner.headers?.['X-Signature-PQ'] ?? inner.headers?.['x-signature-pq'];
+        if (typeof pqSigB64 !== 'string' || pqSigB64 === '') {
+          appendAudit(env.from_did, 'rpc_pq_sig_missing', myDID, `id=${env.id}`);
+          await sendRPCError(
+            env,
+            myDID,
+            privateKey,
+            401,
+            'Missing required PQ signature',
+            replyScheme,
+          );
+          return;
+        }
+        const pqSigBytes = decodeMlDsa65SignatureB64(pqSigB64);
+        const okPq =
+          pqSigBytes !== null &&
+          verifyMlDsa65(
+            pqSigBytes,
+            new TextEncoder().encode(canonical),
+            pinnedPqSig.publicKey,
+            PQC_HTTP_AUTH_CONTEXT,
+          );
+        if (!okPq) {
+          appendAudit(env.from_did, 'rpc_pq_sig_invalid', myDID, `id=${env.id}`);
+          await sendRPCError(env, myDID, privateKey, 401, 'Invalid PQ signature', replyScheme);
+          return;
+        }
       }
     }
 
@@ -525,14 +595,14 @@ export async function handleInboundRPC(env: MsgBoxEnvelope): Promise<void> {
       // boundary (CLAUDE.md: "PII must never reach stdout"). Status + path +
       // byte length preserve all the debugging value.
       console.log(
-        `[RPC] out status=${response.status} nonce=${nonceScheme} path=${inner.path} len=${response.body?.length ?? 0}`,
+        `[RPC] out status=${response.status} scheme=${replyScheme} path=${inner.path} len=${response.body?.length ?? 0}`,
       );
       if (isPairPath) {
         console.log(
           `[PAIR] outbound ${inner.path} → status=${response.status} len=${response.body?.length ?? 0}`,
         );
       }
-      await sendRPCResponse(env, myDID, privateKey, response, nonceScheme);
+      await sendRPCResponse(env, myDID, privateKey, response, replyScheme);
       appendAudit(
         env.from_did,
         isPairPath ? 'pair_handled' : 'rpc_handled',
@@ -547,7 +617,7 @@ export async function handleInboundRPC(env: MsgBoxEnvelope): Promise<void> {
       privateKey,
       500,
       err instanceof Error ? err.message : 'Internal error',
-      nonceScheme,
+      replyScheme,
     );
   } finally {
     inFlightRequests.delete(inFlightKey(env.from_did, env.id));
@@ -663,7 +733,7 @@ async function sendRPCResponse(
   myDID: string,
   privateKey: Uint8Array,
   response: { status: number; headers: Record<string, string>; body: string },
-  nonceScheme: 'sha512' | 'blake2b' = 'sha512',
+  replyScheme: SealedScheme = 'v1-sha512',
 ): Promise<void> {
   const signedResponse = buildSignedResponse(
     requestEnv.id,
@@ -676,11 +746,20 @@ async function sendRPCResponse(
   const responseJSON = JSON.stringify(signedResponse);
   const responseBytes = new TextEncoder().encode(responseJSON);
 
-  // Encrypt response with CLI's public key; mirror the nonce scheme
-  // the sender used so libsodium-based clients (dina-cli) can
-  // decrypt while Go Core + mobile SHA-512 senders keep working.
-  const cliPub = extractPublicKey(requestEnv.from_did);
-  const sealed = sealEncrypt(responseBytes, cliPub, nonceScheme);
+  // Encrypt response with the device's X-Wing key (`DPQ2`) when the device has
+  // registered a PQ key (including just registered during `/v1/pair/complete` or
+  // `PUT /v1/devices/self/pq-key` if the request arrived in `v2-xwing`, or
+  // whenever `replyScheme === 'v2-xwing'`). Otherwise mirror the legacy v1 scheme.
+  const devicePq = getDevicePqKey(requestEnv.from_did);
+  let sealed: Uint8Array;
+  if (replyScheme === 'v2-xwing' && devicePq !== null) {
+    sealed = sealEncryptV2(responseBytes, devicePq.publicKey, devicePq.keyId);
+  } else {
+    const cliPub = extractPublicKey(requestEnv.from_did);
+    const v1Scheme: 'sha512' | 'blake2b' =
+      replyScheme === 'v1-blake2b' || replyScheme === 'v2-xwing' ? 'blake2b' : 'sha512';
+    sealed = sealEncrypt(responseBytes, cliPub, v1Scheme);
+  }
 
   // `sendEnvelope` returns `false` when the WS is mid-reconnect /
   // unauthenticated; the response is silently dropped in that case
@@ -737,7 +816,7 @@ async function sendRPCError(
   privateKey: Uint8Array,
   status: number,
   message: string,
-  nonceScheme: 'sha512' | 'blake2b' = 'sha512',
+  replyScheme: SealedScheme = 'v1-sha512',
 ): Promise<void> {
   await sendRPCResponse(
     requestEnv,
@@ -748,7 +827,7 @@ async function sendRPCError(
       headers: {},
       body: JSON.stringify({ error: message }),
     },
-    nonceScheme,
+    replyScheme,
   );
 }
 

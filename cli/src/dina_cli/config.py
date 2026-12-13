@@ -83,6 +83,10 @@ class Config:
     agent_runner: str = (
         ""  # Default runner: "openclaw", "hermes", or "" (defaults to openclaw)
     )
+    # PQC Phase 1: cached & pinned Home Node X-Wing encryption key (DPQ2).
+    homenode_xwing_pub: str = ""
+    homenode_xwing_key_id: int = 0
+    homenode_pq_pinned: bool = False
 
 
 def _load_saved() -> dict:
@@ -227,6 +231,11 @@ def load_config() -> Config:
         os.environ.get("DINA_AGENT_RUNNER") or saved.get("agent_runner") or ""
     )
 
+    homenode_xwing_pub = saved.get("homenode_xwing_pub") or ""
+    raw_key_id = saved.get("homenode_xwing_key_id", 0)
+    homenode_xwing_key_id = int(raw_key_id) if isinstance(raw_key_id, int) and not isinstance(raw_key_id, bool) else 0
+    homenode_pq_pinned = bool(saved.get("homenode_pq_pinned", False))
+
     return Config(
         core_url=core_url,
         timeout=timeout,
@@ -240,4 +249,7 @@ def load_config() -> Config:
         openclaw_device_token=openclaw_device_token,
         openclaw_hook_token=openclaw_hook_token,
         agent_runner=agent_runner,
+        homenode_xwing_pub=homenode_xwing_pub,
+        homenode_xwing_key_id=homenode_xwing_key_id,
+        homenode_pq_pinned=homenode_pq_pinned,
     )

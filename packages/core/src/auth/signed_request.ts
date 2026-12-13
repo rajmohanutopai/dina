@@ -12,9 +12,14 @@
  * that is not hex) is a refusal like any other.
  */
 
+import { base64, base64urlnopad } from '@scure/base';
+
+import { PQC_HTTP_AUTH_CONTEXT } from '@dina/protocol';
+
+import { verifyMlDsa65 } from '../crypto/pqc';
 import { extractPublicKey } from '../identity/did';
 
-import { verifyRequest, verifySignedText } from './canonical';
+import { buildCanonicalPayload, verifyRequest, verifySignedText } from './canonical';
 import { TIMESTAMP_WINDOW_SECONDS, isTimestampValid, parseRFC3339 } from './timestamp';
 
 /**
@@ -37,6 +42,8 @@ export interface SignedRequestParts {
   timestamp?: string;
   nonce?: string;
   signature?: string;
+  /** Optional Phase 2 hybrid ML-DSA-65 signature (`X-Signature-PQ`, base64url or base64). */
+  signaturePq?: string;
 }
 
 /** What a signed request's text is built from, once its headers are known to be present. */
@@ -64,6 +71,12 @@ export function checkRequestSignature(
     nonces: ReplayGuard;
     /** DIDs whose keys are not in the DID itself (`did:plc`); a `did:key` needs none. */
     resolvePublicKey?: ((did: string) => Uint8Array | null) | null;
+    /**
+     * Phase 2 hybrid auth: when this returns a non-null 1,952-byte ML-DSA-65
+     * public key for `did`, `X-Signature-PQ` is REQUIRED and MUST verify
+     * alongside Ed25519 (fail closed on missing or invalid PQ signature).
+     */
+    resolvePqSigningKey?: ((did: string) => Uint8Array | null) | null;
     /**
      * The text the signature covers, when it is not Dina's canonical request
      * string: an A2A client's request signature adds a domain and its
@@ -158,10 +171,66 @@ export function checkRequestSignature(
       reason: 'Ed25519 signature verification failed',
     };
   }
+
+  // Phase 2 hybrid ML-DSA-65 check: when caller has a pinned ML-DSA-65 key,
+  // X-Signature-PQ MUST be present and MUST verify over the same canonical text.
+  const pqPubKey = options.resolvePqSigningKey?.(did) ?? null;
+  if (pqPubKey !== null) {
+    const sigPqRaw = req.signaturePq?.trim() ?? '';
+    if (sigPqRaw === '') {
+      return {
+        ok: false,
+        did,
+        rejectedAt: 'signature',
+        reason: 'Missing required X-Signature-PQ header for PQ-pinned caller',
+      };
+    }
+    let pqSigOk = false;
+    try {
+      const pqSigBytes = decodeBase64Flexible(sigPqRaw);
+      const signedStr =
+        options.signedText === undefined
+          ? buildCanonicalPayload(req.method, req.path, req.query, timestamp, nonce, req.body)
+          : options.signedText({
+              method: req.method,
+              path: req.path,
+              query: req.query,
+              timestamp,
+              nonce,
+              body: req.body,
+            });
+      pqSigOk = verifyMlDsa65(
+        pqSigBytes,
+        new TextEncoder().encode(signedStr),
+        pqPubKey,
+        PQC_HTTP_AUTH_CONTEXT,
+      );
+    } catch {
+      pqSigOk = false;
+    }
+    if (!pqSigOk) {
+      return {
+        ok: false,
+        did,
+        rejectedAt: 'signature',
+        reason: 'ML-DSA-65 hybrid signature verification failed',
+      };
+    }
+  }
+
   if (!options.nonces.check(nonce, timestamp, did)) {
     return { ok: false, did, rejectedAt: 'nonce', reason: 'Nonce already used (replay detected)' };
   }
   return { ok: true, did };
+}
+
+function decodeBase64Flexible(raw: string): Uint8Array {
+  // Accept base64url (with or without padding) as well as standard base64.
+  const noPad = raw.replace(/=+$/, '');
+  if (/^[A-Za-z0-9_-]+$/.test(noPad)) {
+    return base64urlnopad.decode(noPad);
+  }
+  return base64.decode(raw);
 }
 
 /** Up to `maxAgeSeconds` old, and no more than the usual window ahead. */
