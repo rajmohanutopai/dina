@@ -58,7 +58,9 @@ describe('appview CI contract', () => {
     expect(workflow).toContain('npm run test:integration --workspace @dina/appview')
     // A service container, not a mock and not a skipped step.
     expect(workflow).toMatch(/services:\s*\n\s*postgres:/)
-    expect(workflow).toContain('image: postgres:17')
+    // Postgres 17 with pgvector, the image production runs (docker-compose.yml);
+    // the catalogue's meaning search needs the extension.
+    expect(workflow).toMatch(/image: pgvector\/pgvector:\S+-pg17/)
     // Migrations must run first, or the suite meets an empty database.
     expect(workflow).toContain('npm run migrate --workspace @dina/appview')
     // DATABASE_URL must point at the service container.

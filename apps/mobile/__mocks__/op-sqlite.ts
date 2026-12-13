@@ -28,6 +28,7 @@
  *     bind types) so adapter queries bind cleanly.
  */
 
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import BetterSqlite from 'better-sqlite3-multiple-ciphers';
@@ -52,7 +53,11 @@ interface OpenOptions {
 
 function dbPath(opts: OpenOptions): string {
   if (opts.location === undefined || opts.location === '') return ':memory:';
-  return join(opts.location.replace(/^file:\/\//, ''), opts.name);
+  const dir = opts.location.replace(/^file:\/\//, '');
+  // The real document directory always exists; the mocked one is a fixed
+  // temp path that a fresh machine (CI) has never created.
+  mkdirSync(dir, { recursive: true });
+  return join(dir, opts.name);
 }
 
 function coerce(params: unknown[]): unknown[] {

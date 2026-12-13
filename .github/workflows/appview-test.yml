@@ -150,6 +150,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Vitest resolves the workspace packages through their `compiled`
+      # export, so their dist/ must exist before the docker suite loads.
+      - name: Build the workspace packages AppView imports
+        run: npm run build:protocol --workspace @dina/appview
+
       - name: Bring up the full stack
         working-directory: appview
         env:
